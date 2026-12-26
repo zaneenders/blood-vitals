@@ -11,7 +11,7 @@ fn tooltip(s: State,offset: u64) -> str {
             "Click chart or press 0 for overview"
         },
         .Card { index } => {
-            let name = ["CPU","RAM","disk","network","GPU","ANE"][index]
+            let name = ["CPU","RAM","disk","network","GPU","ANE","system power"][index]
             "Click or press ${index+1} to expand $name"
         },
         .Sort { index } => {
@@ -65,9 +65,9 @@ fn help_panel(mut g: terminal.Grid) {
     block(mut g,x,y,62,16,PANEL)
     block(mut g,x,y,62,1,PICK)
     put(mut g,x+2,y,58,"BLOOD VITALS    /    Keyboard & mouse",MINT,PICK)
-    let keys = ["1–6  /  0","+ / −","← →","Space","↑ ↓  or  j k","Home  /  s","/  then Enter","Enter","x  /  f","t  /  r","[  /  ]","y","Esc  /  q"]
+    let keys = ["1–7  /  0","+ / −","← →","Space","↑ ↓  or  j k","Home  /  s","/  then Enter","Enter","x  /  f","t  /  r","[  /  ]","y","Esc  /  q"]
     let notes = [
-        "Expand a card or return to overview",
+        "Expand a card (7 power) or return to overview",
         "Change the chart time window",
         "Browse cores or scroll over the CPU chart",
         "Pause sampling or click LIVE / HOLD",

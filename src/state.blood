@@ -38,7 +38,7 @@ struct State {
     report: Report, order: Vec<u64> = [], sort: u64 = 0, cursor: u64 = 0,
     offset: u64 = 0, filter: str = "", editing: bool = false, inspect: bool = false,
     focus: u64 = 0, span: u64 = 60, paused: bool = false,
-    history: Vec<[Option<u64>; 7]> = [], count: u64 = 0,
+    history: Vec<[Option<u64>; 8]> = [], count: u64 = 0,
     traces: Vec<Vec<Point>> = [],
     pinned: bool = false, pending: Option<Request> = .None, prompt_visible: bool = false, status: str = "",
 }
@@ -63,8 +63,8 @@ fn arrange(mut s: State) {
 
 fn record(mut s: State) {
     let v = values(s.report)
-    let point: [Option<u64>; 7] = [.Some(v[0]),.Some(v[1]),.Some(v[2]),.Some(v[3]),
-        .None,s.report.hardware.system_mw,s.report.ane.busy_tenths]
+    let point: [Option<u64>; 8] = [.Some(v[0]),.Some(v[1]),.Some(v[2]),.Some(v[3]),
+        .None,s.report.hardware.system_mw,s.report.ane.busy_tenths,gpu_resident(s.report.hardware)]
     if s.report.hardware.gpu_busy_percent is .Some(p) { point[4] = .Some(p*10) }
     let trace: Vec<Point> = []
     for t in s.report.tasks {
@@ -166,7 +166,7 @@ fn key(mut s: State,c: u32) -> bool needs { std.sys.Fs, std.sys.Process, Priorit
         else if s.focus != 0 { s.focus = 0 }
         else { s.filter = ""; s.pinned = false; arrange(mut s) }
     }
-    if c >= '0' && c <= '6' { s.focus = (c-'0').to_u64(); s.inspect = false }
+    if c >= '0' && c <= '7' { s.focus = (c-'0').to_u64(); s.inspect = false }
     if s.focus == 1 && !s.inspect && !s.report.cores_tenths.is_empty() {
         let n = s.report.cores_tenths.len()
         if c == terminal.KEY_RIGHT { s.first_core = (s.first_core+1)%n }

@@ -5,11 +5,11 @@ const HELP: str = r#"Blood Vitals  ·  Linux system monitor
 vitals                  live dashboard (snapshot when piped)
 vitals top              live dashboard
 vitals once             summary and top 10 processes
-vitals cpu|ram|disk|net|gpu|ane  one metric with breakdown
+vitals cpu|ram|disk|net|gpu|ane|power  one metric with breakdown
 vitals ps [FILTER]      all matching processes by CPU then RSS
 vitals --json           full snapshot with processes and per-core CPU
 
-1–6 focus   0 overview   +/- time window   ←→ cores   Space pause   q quit
+1–7 focus   0 overview   +/- time window   ←→ cores   Space pause   q quit
 ↑↓ or j/k follow    Home unpin    s sort    / search    Esc back
 Enter inspect    x TERM    f KILL    t STOP    r CONT    [ nice-    ] nice+
 ? or F1 opens help. Hover over controls for hints in the footer.
@@ -26,7 +26,8 @@ fn snapshot(s: State,cmd: str) -> str {
     let hw = s.report.hardware
     let a = s.report.ane
     if cmd == "ane" { return "ANE  ${ane_usage(a)}   ${ane_detail(a)}\n" }
-    if cmd == "gpu" { return "GPU  ${gpu(hw)}   Utilization ${gpu_usage(hw)}\n${power(hw)}\n" }
+    if cmd == "gpu" { return gpu_snapshot(hw) }
+    if cmd == "power" { return "Whole-system power   ${watts(hw)}\n" }
     let out = ""
     let v = values(s.report)
     let names = ["cpu","ram","disk","net"]
@@ -34,7 +35,11 @@ fn snapshot(s: State,cmd: str) -> str {
         if cmd == names[i] { return "${label(i)}  ${value(i,v[i])}\n${detail(s.report,i)}\n" }
         if cmd == "once" { out.push("${label(i)}  ${value(i,v[i])}    ") }
     }
-    if cmd == "once" { out.push("\nGPU  ${gpu(hw)}   Utilization ${gpu_usage(hw)}\n${power(hw)}\n\n") }
+    if cmd == "once" {
+        out.push("\nGPU  ${gpu(hw)}   Utilization ${gpu_usage(hw)}")
+        if !hw.gpu_clients.is_empty() { out.push("   ${client_count(hw)}   Resident RAM ${gpu_size(gpu_resident(hw))}") }
+        out.push("\n${power(hw)}\n\n")
+    }
     if cmd == "once" && a.detected { out.push("ANE  ${ane_usage(a)}   ${ane_detail(a)}\n\n") }
     out.push("PID\tCPU\tRSS\tSTATE\tNAME\n")
     for k in 0..s.order.len() {
@@ -50,7 +55,7 @@ pub fn main() -> u8 {
         let args = std.os.args()
         let cmd = if args.is_empty() { if std.sys.Stdio.is_tty(1) { "top" } else { "once" } } else { args[0].clone() }
         if cmd == "--help" || cmd == "-h" { return output(HELP) }
-        let commands: Vec<str> = ["top","once","cpu","ram","disk","net","gpu","ane","ps","--json"]
+        let commands: Vec<str> = ["top","once","cpu","ram","disk","net","gpu","ane","power","ps","--json"]
         if !commands.contains(cmd) || args.len() > (if cmd == "ps" { 2 } else { 1 }) {
             std.sys.Stdio.eprintln(HELP)
             return 2
@@ -64,7 +69,7 @@ pub fn main() -> u8 {
             return 1
         }
         let s = State { report: measure(a,prev), system: distro(), filter: if args.len() == 2 { args[1].clone() } else { "" } }
-        s.report.hardware = hardware(src,s.report.core_ids)
+        s.report.hardware = hardware(src,s.report.core_ids,s.report.tasks)
         record(mut s)
         if cmd != "top" { return output(snapshot(s,cmd)) }
         let cfg = tui.RunConfig { alt_screen: true, mouse: true, kitty: true, probes: true }
@@ -130,7 +135,7 @@ pub fn main() -> u8 {
                 if !s.paused {
                     let next = sample(src)
                     let r = measure(prev,next)
-                    r.hardware = hardware(src,r.core_ids)
+                    r.hardware = hardware(src,r.core_ids,r.tasks)
                     refresh(mut s,move r)
                     prev = next
                     dirty = true

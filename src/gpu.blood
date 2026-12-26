@@ -1,0 +1,66 @@
+namespace vitals
+
+@derive(std.Json)
+struct GpuClient {
+    id: u64, pid: u64, name: str, resident_bytes: Option<u64>, allocated_bytes: Option<u64>,
+}
+
+// Aurora reports unitless byte counts. Keep missing fields distinct from zero.
+fn add_client(mut clients: Vec<GpuClient>,pid: u64,name: str,raw: str) {
+    let data = raw.replace("\t"," ")
+    if property(data,"drm-driver:").trim() != "aurora" { return }
+    let .Some(id) = counter(data,"drm-client-id:") else { return }
+    // Duplicated and inherited descriptors share a single DRM client.
+    for c in clients { if c.id == id { return } }
+    clients.push(GpuClient { id, pid, name: name.clone(),
+        resident_bytes: counter(data,"drm-resident-system:"),
+        allocated_bytes: counter(data,"drm-total-system:") })
+}
+
+fn aurora_clients(tasks: Vec<Task>) -> Vec<GpuClient> needs { std.sys.Fs } {
+    let clients: Vec<GpuClient> = []
+    for t in tasks {
+        let path = "/proc/${t.pid}"
+        for fd in dirs("$path/fd") {
+            let target = std.sys.Fs.read_link("$path/fd/${fd.name}") ?? ""
+            if !target.starts_with("/dev/dri/") { continue }
+            add_client(mut clients,t.pid,t.name,read("$path/fdinfo/${fd.name}"))
+        }
+    }
+    clients.sort_by(|a: GpuClient,b: GpuClient| -> Ordering {
+        (b.resident_bytes ?? 0).cmp(a.resident_bytes ?? 0)
+    })
+    clients
+}
+
+fn gpu_resident(h: Hardware) -> Option<u64> {
+    if h.gpu_clients.is_empty() { return .None }
+    let total: u64 = 0
+    for c in h.gpu_clients {
+        let .Some(n) = c.resident_bytes else { return .None }
+        total += n
+    }
+    .Some(total)
+}
+
+fn client_count(h: Hardware) -> str {
+    let n = h.gpu_clients.len()
+    if n == 1 { "1 client" } else { "$n clients" }
+}
+
+fn gpu_size(n: Option<u64>) -> str {
+    if n is .Some(v) { return size(v) }
+    "n/a"
+}
+
+fn gpu_snapshot(h: Hardware) -> str {
+    let out = "GPU  ${gpu(h)}   Utilization ${gpu_usage(h)}\n"
+    if h.gpu_driver != "aurora" { return out }
+    if h.gpu_clients.is_empty() { return "${out}No visible DRM clients\n" }
+    out.push("Visible DRM clients   Resident RAM ${gpu_size(gpu_resident(h))}\n")
+    out.push("PID\tCLIENT\tRESIDENT\tALLOCATED\tPROCESS\n")
+    for c in h.gpu_clients {
+        out.push("${c.pid}\t${c.id}\t${gpu_size(c.resident_bytes)}\t${gpu_size(c.allocated_bytes)}\t${c.name}\n")
+    }
+    out
+}

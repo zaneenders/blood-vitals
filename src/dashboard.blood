@@ -8,7 +8,7 @@ const DIM: u32 = 0x99abc5
 const RED: u32 = 0xff667f
 const MINT: u32 = 0x62e6c4
 
-fn tint(i: u64) -> u32 { [RED,MINT,0xffc577,0x89afff,0xca9cff,0xffc577,0x55daf7][i] }
+fn tint(i: u64) -> u32 { [RED,MINT,0xffc577,0x89afff,0xca9cff,0xffc577,0x55daf7,0xca9cff][i] }
 
 fn block(mut g: terminal.Grid,x: u64,y: u64,w: u64,h: u64,bg: u32) {
     terminal.fill_rect(mut g,ui.tokens.Area { x: x.to_u16(), y: y.to_u16(), w: w.to_u16(), h: h.to_u16() },
@@ -67,7 +67,14 @@ fn task_offset(s: State,page: u64) -> u64 {
 
 fn task_width(w: u64) -> u64 { if w >= 108 { w-34 } else { w } }
 fn card_count(s: State,w: u64) -> u64 {
-    if w >= 96 && s.report.ane.detected { 6 } else if w >= 80 { 5 } else { 4 }
+    let n: u64 = if w >= 96 && s.report.ane.detected { 6 } else if w >= 80 { 5 } else { 4 }
+    if w >= (n+1)*16 && s.report.hardware.system_mw.is_some() { return n+1 }
+    n
+}
+
+fn card_index(s: State,slot: u64) -> u64 {
+    if slot == 5 && !s.report.ane.detected { return 6 }
+    slot
 }
 
 fn action_labels() -> [str; 6] { ["x TERM","f KILL","t STOP","r CONT","[ nice-","] nice+"] }
@@ -88,7 +95,7 @@ fn hit(s: State,w: u64,h: u64,x: u64,y: u64) -> Hit {
         if s.inspect || s.focus != 0 { return .Back }
         let cards = card_count(s,w)
         for i in 0..cards {
-            if x > i*w/cards && x < (i+1)*w/cards { return .Card { index: i } }
+            if x > i*w/cards && x < (i+1)*w/cards { return .Card { index: card_index(s,i) } }
         }
     }
     if s.inspect && y == top-1 && x >= 2 && x < 62 {
@@ -201,11 +208,18 @@ fn paint(mut g: terminal.Grid,s: State) {
         put(mut g,2,top-2,w-4,"Parent ${t.parent}   ${t.threads} threads   RSS ${size(t.rss_kib*1024)}   Esc back",TEXT,PANEL)
     } else if s.focus == 0 {
         let cards = card_count(s,w)
-        for i in 0..cards {
-            let x = i*w/cards+1
-            let width = (i+1)*w/cards-x
+        for slot in 0..cards {
+            let i = card_index(s,slot)
+            let x = slot*w/cards+1
+            let width = (slot+1)*w/cards-x
             block(mut g,x,2,width,top-3,PANEL)
-            if s.hover == (Hit.Card { index: i }) { block(mut g,x,2,1,top-3,if i == 5 { tint(6) } else { tint(i) }) }
+            if s.hover == (Hit.Card { index: i }) { block(mut g,x,2,1,top-3,tint([0u64,1,2,3,4,6,5][i])) }
+            if i == 6 {
+                put(mut g,x+1,2,width-2,"7  SYS POWER",tint(5),PANEL)
+                put(mut g,x+1,3,width-2,watts(hw),TEXT,PANEL)
+                chart(mut g,s,5,x+1,4,width-2,top-5)
+                continue
+            }
             if i == 5 {
                 put(mut g,x+1,2,width-2,"6  ANE",tint(6),PANEL)
                 put(mut g,x+1,3,width-2,ane_usage(s.report.ane),TEXT,PANEL)
@@ -221,6 +235,11 @@ fn paint(mut g: terminal.Grid,s: State) {
             let r = s.report
             put(mut g,1,top-1,w-2,"RAM ${size(delta(r.available_kib,r.total_kib)*1024)}   R ${size(r.read_bps)}/s  W ${size(r.write_bps)}/s   ↓ ${size(r.rx_bps)}/s  ↑ ${size(r.tx_bps)}/s",DIM,BASE)
         }
+    } else if s.focus == 7 {
+        block(mut g,1,2,w-2,top-3,PANEL)
+        put(mut g,2,2,w-4,"Whole-system power   ${watts(hw)}    0 overview",tint(5),PANEL)
+        if hw.system_mw.is_some() { chart(mut g,s,5,2,3,w-4,top-6) }
+        put(mut g,2,top-2,w-4,power(hw),TEXT,PANEL)
     } else if s.focus == 6 {
         ane_view(mut g,s,top)
     } else if s.focus == 5 {
@@ -345,14 +364,15 @@ fn gpu_card(mut g: terminal.Grid,s: State,x: u64,w: u64,bottom: u64) {
     if hw.gpu_busy_percent.is_some() {
         put(mut g,x,3,w,gpu_usage(hw),TEXT,PANEL)
         chart(mut g,s,4,x,4,w,bottom-4)
+    } else if !hw.gpu_clients.is_empty() {
+        put(mut g,x,3,w,"RAM ${gpu_size(gpu_resident(hw))}",TEXT,PANEL)
+        put(mut g,x,4,w,client_count(hw),DIM,PANEL)
+        put(mut g,x,5,w,"Usage n/a",DIM,PANEL)
+        if gpu_resident(hw).is_some() { chart(mut g,s,7,x,6,w,bottom-6) }
     } else {
         put(mut g,x,3,w,if hw.gpu_model.is_empty() { "Undetected" } else { hw.gpu_model.clone() },TEXT,PANEL)
         put(mut g,x,4,w,hw.gpu_driver,DIM,PANEL)
         put(mut g,x,5,w,"Usage n/a",DIM,PANEL)
-        if bottom >= 8 && hw.system_mw is .Some(m) {
-            put(mut g,x,6,w,"System ${m/1000}.${m%1000/100}W",tint(5),PANEL)
-            chart(mut g,s,5,x,7,w,bottom-7)
-        }
     }
 }
 
@@ -363,13 +383,29 @@ fn gpu_view(mut g: terminal.Grid,s: State,top: u64) {
     put(mut g,2,2,w,"GPU   ${gpu(hw)}",tint(4),PANEL)
     if hw.gpu_busy_percent.is_some() {
         put(mut g,2,3,w,"GPU utilization   ${gpu_usage(hw)}",TEXT,PANEL)
-        chart(mut g,s,4,2,4,w,top-7)
-    } else {
-        put(mut g,2,3,w,"GPU utilization unavailable   /   0 overview",DIM,PANEL)
-        if hw.system_mw.is_some() {
-            put(mut g,2,4,w,"Whole-system power (W)",tint(5),PANEL)
-            chart(mut g,s,5,2,5,w,top-8)
-        }
+        chart(mut g,s,4,2,4,w,top-6)
+        return
     }
-    put(mut g,2,top-2,w,power(hw),TEXT,PANEL)
+    put(mut g,2,3,w,"GPU utilization unavailable   /   0 overview",DIM,PANEL)
+    if hw.gpu_driver != "aurora" { return }
+    if hw.gpu_clients.is_empty() {
+        put(mut g,2,4,w,"No visible DRM clients",DIM,PANEL)
+        return
+    }
+    let rows = std.num.min(top-7,hw.gpu_clients.len())
+    let y = top-2-rows
+    if y > 6 && gpu_resident(hw).is_some() {
+        put(mut g,2,4,w,"Resident RAM across visible GPU clients",tint(4),PANEL)
+        chart(mut g,s,7,2,5,w,y-6)
+    }
+    put(mut g,2,y-1,w,"PID       CLIENT    RESIDENT    ALLOCATED   PROCESS",DIM,PANEL)
+    for i in 0..rows {
+        let c = hw.gpu_clients[i]
+        put(mut g,2,y+i,9,"${c.pid}",TEXT,PANEL)
+        put(mut g,12,y+i,9,"${c.id}",DIM,PANEL)
+        put(mut g,22,y+i,11,gpu_size(c.resident_bytes),tint(4),PANEL)
+        put(mut g,34,y+i,11,gpu_size(c.allocated_bytes),TEXT,PANEL)
+        put(mut g,46,y+i,w-44,c.name,TEXT,PANEL)
+    }
+    put(mut g,2,top-2,w,"Resident RAM ${gpu_size(gpu_resident(hw))}   Showing $rows of ${client_count(hw)}",tint(4),PANEL)
 }

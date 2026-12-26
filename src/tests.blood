@@ -37,7 +37,7 @@ test "CPU hotplug preserves IDs across counters, labels and clocks" {
             std.sys.Fs.create_dir(path)?
         }
         std.sys.Fs.write("$path/scaling_cur_freq",b"1704000")?
-        let hw = hardware(Sources {},r.core_ids)
+        let hw = hardware(Sources {},r.core_ids,r.tasks)
         assert hw.mhz[0] == 1704 && hw.mhz[1] == 0
     }
 }
@@ -235,7 +235,13 @@ test "gpu unavailable differs from zero and power is explicitly labeled" {
     let g = terminal.new_grid(80,24)
     paint(mut g,s)
     assert row_text(g,3).contains("unavailable")
-    assert row_text(g,4).contains("Whole-system power")
+    assert row_text(g,4).contains("No visible DRM clients")
+    assert !snapshot(s,"gpu").contains("8.2W")
+    s.focus = 7
+    paint(mut g,s)
+    assert row_text(g,2).contains("Whole-system power   8.2W")
+    assert snapshot(s,"power").contains("8.2W")
+    s.focus = 5
     assert snapshot(s,"gpu").contains("Apple M1")
     s.report.hardware.gpu_busy_percent = .Some(0)
     record(mut s)
@@ -313,7 +319,7 @@ test "responsive layout keeps core panel clear of task rows" {
     for w in [64u64,78,80,96,108,112,130,160] {
         for h in [16u64,24,40] {
             let g = terminal.new_grid(w,h)
-            for i in 0..7 {
+            for i in 0..8 {
                 s.focus = i
                 paint(mut g,s)
                 assert row_text(g,h-1).contains("q quit")
@@ -347,4 +353,35 @@ test "ANE time, jobs, idle, reset and missing data" {
     paint(mut g,s)
     assert row_text(g,2).contains("Apple Neural Engine   25.0%")
     assert snapshot(s,"ane").contains("3 jobs")
+}
+
+test "Aurora memory counts visible DRM clients once and keeps power separate" {
+    let s = State { report: report() }
+    let hw = Hardware { gpu_driver: "aurora", gpu_model: "Apple M1", system_mw: .Some(6200) }
+    let raw = "drm-driver:\taurora\ndrm-client-id:\t9\ndrm-resident-system:\t1048576\ndrm-total-system:\t2097152\n"
+    add_client(mut hw.gpu_clients,12,"desktop",raw)
+    add_client(mut hw.gpu_clients,13,"child",raw)
+    add_client(mut hw.gpu_clients,14,"other",raw.replace("aurora","other"))
+    assert hw.gpu_clients.len() == 1
+    assert gpu_snapshot(hw).contains("1.0MiB\t2.0MiB\tdesktop")
+    s.report.hardware = hw.clone()
+    record(mut s)
+    assert s.history[0][4].is_none()
+    assert (s.history[0][5] ?? 0) == 6200
+    assert (s.history[0][7] ?? 0) == 1048576
+    let g = terminal.new_grid(112,24)
+    paint(mut g,s)
+    assert row_text(g,2).contains("7  SYS POWER")
+    assert row_text(g,3).contains("RAM 1.0MiB")
+    assert hit(s,112,24,108,3) == (Hit.Card { index: 6 })
+    s.report.ane.detected = true
+    paint(mut g,s)
+    assert row_text(g,2).contains("6  ANE")
+    assert hit(s,112,24,108,3) == (Hit.Card { index: 6 })
+    s.focus = 5
+    let small = terminal.new_grid(64,16)
+    paint(mut small,s)
+    assert row_text(small,6).contains("desktop")
+    add_client(mut hw.gpu_clients,15,"unknown","drm-driver: aurora\ndrm-client-id: 10\n")
+    assert gpu_resident(hw).is_none()
 }
