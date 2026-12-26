@@ -1,0 +1,90 @@
+namespace vitals
+
+fn tooltip(s: State,offset: u64) -> str {
+    match s.hover {
+        .Blank => "",
+        .Help => "Click or press ? / F1 for keyboard and mouse help",
+        .Live => if s.paused { "Click or Space to resume sampling" } else { "Click or Space to pause sampling only" },
+        .Back => {
+            if s.inspect { return "Click chart or Esc to close process details" }
+            if s.focus == 1 { return "Click for overview   Wheel or ← → to browse cores" }
+            "Click chart or press 0 for overview"
+        },
+        .Card { index } => {
+            let name = ["CPU","RAM","disk","network","GPU","ANE"][index]
+            "Click or press ${index+1} to expand $name"
+        },
+        .Sort { index } => {
+            let field = ["CPU usage","resident memory","process ID"][index]
+            "Click to sort by $field"
+        },
+        .Row { line } => {
+            if offset+line >= s.order.len() { return "" }
+            if offset+line != s.cursor { return "Click to select this process   Wheel to move" }
+            if s.inspect { return "Click or Enter to close details   Wheel to move" }
+            "Click or Enter to inspect and manage this process"
+        },
+        .Action { index } => [
+            "TERM   Ask this process to exit gracefully",
+            "KILL   Force exit immediately without cleanup",
+            "STOP   Suspend this process until resumed",
+            "CONT   Resume a suspended process",
+            "Nice −1   Raise priority (may need privileges)",
+            "Nice +1   Lower scheduling priority",
+        ][index].clone(),
+    }
+}
+
+fn footer(mut g: terminal.Grid,s: State,offset: u64) {
+    let y = g.rows-1
+    let w = g.cols
+    if s.pending is .Some(req) {
+        put(mut g,1,y,w-1,"${req.label} PID ${req.task.pid} (${req.task.name})?  y confirm / other cancel",RED,BASE)
+        return
+    }
+    if s.editing {
+        put(mut g,1,y,w-1,"Find  / ${s.filter}▏   Enter keep   Esc clear",MINT,BASE)
+        return
+    }
+    let tip = tooltip(s,offset)
+    let hint = if !tip.is_empty() { tip.clone() }
+        else if !s.status.is_empty() { s.status.clone() }
+        else if s.inspect { "Click an action above   ↑↓ move   Esc back   q quit" }
+        else if s.focus == 1 { "Wheel or ← → cores   +/- zoom   0 overview   q quit" }
+        else if s.focus != 0 { "Click chart or 0 for overview   +/- zoom   q quit" }
+        else if w >= 88 { "Click cards or rows   Wheel move   Enter actions   / find   s sort   q quit" }
+        else { "Click cards/rows   Wheel move   / find   q quit" }
+    put(mut g,1,y,w-10,hint,if tip.is_empty() { DIM } else { TEXT },BASE)
+    let hot = s.hover == .Help
+    put(mut g,w-8,y,8," ? Help ",if hot { BASE } else { MINT },if hot { MINT } else { PICK })
+}
+
+fn help_panel(mut g: terminal.Grid) {
+    let x = (g.cols-62)/2
+    let y = (g.rows-16)/2
+    block(mut g,x,y,62,16,PANEL)
+    block(mut g,x,y,62,1,PICK)
+    put(mut g,x+2,y,58,"BLOOD VITALS    /    Keyboard & mouse",MINT,PICK)
+    let keys = ["1–6  /  0","+ / −","← →","Space","↑ ↓  or  j k","Home  /  s","/  then Enter","Enter","x  /  f","t  /  r","[  /  ]","y","Esc  /  q"]
+    let notes = [
+        "Expand a card or return to overview",
+        "Change the chart time window",
+        "Browse cores or scroll over the CPU chart",
+        "Pause sampling or click LIVE / HOLD",
+        "Move selection or use the wheel",
+        "First row / sort or click PID, CPU, RSS",
+        "Filter by name or PID and keep the filter",
+        "Inspect or click the selected row for actions",
+        "Ask to exit / force kill without cleanup",
+        "Suspend / resume the selected process",
+        "Raise / lower priority (nice −1 / +1)",
+        "Confirm a prompt. Any other key cancels",
+        "Go back / quit from the dashboard",
+    ]
+    for i in 0..keys.len() {
+        put(mut g,x+2,y+i+1,13,keys[i],if i == 8 { RED } else { MINT },PANEL)
+        put(mut g,x+16,y+i+1,45,notes[i],TEXT,PANEL)
+    }
+    block(mut g,x,y+15,62,1,PICK)
+    put(mut g,x+2,y+15,58,"Esc, ?, F1 or click to close",MINT,PICK)
+}

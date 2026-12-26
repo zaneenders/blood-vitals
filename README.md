@@ -1,6 +1,6 @@
 # Blood Vitals
 
-A keyboard-driven process manager for Blood OS and Arch Linux, written in Blood using its `tui` runtime and `terminal` grid. It reads Linux procfs and sysfs directly.
+A terminal process manager for Blood OS and Arch Linux, written in Blood using its `tui` runtime and `terminal` grid. It reads Linux procfs and sysfs directly.
 
 ## Run
 
@@ -24,6 +24,8 @@ The default command opens the dashboard on a terminal and prints a snapshot when
 
 ## Explore
 
+Press **?** or **F1**, or click **? Help** in the footer, to open the keyboard and mouse guide. Press Esc or click anywhere to close it. Hover over a chart, row, sortable heading or process action to highlight it and see its description in the footer. Hover hints require a terminal that reports pointer motion.
+
 | Key | Action |
 | --- | --- |
 | 1 / 2 / 3 / 4 / 5 / 6 | Expand CPU, RAM, disk, network, GPU or ANE |
@@ -37,10 +39,17 @@ The default command opens the dashboard on a terminal and prints a snapshot when
 | / | Filter by name or PID, then Enter to keep |
 | Esc | Back out of inspection, focus or filtering |
 | s | Cycle CPU, resident memory and PID sort |
-| x | Request SIGTERM for the selected PID. Confirm with y or cancel with another key |
+| x | Request a graceful exit (SIGTERM) |
+| f | Force kill (SIGKILL) |
+| t / r | Suspend (SIGSTOP) or resume (SIGCONT) |
+| [ / ] | Decrease or increase the nice value by one, from −20 to 19 |
 | q | Quit from the dashboard |
 
-Vitals refuses to signal itself or PID 1 and rechecks process name and kernel start time before sending TERM. The check and signal are separate system calls. Normal Linux permissions apply.
+Click a process to select it. Click the selected row to toggle inspection, where you can see the nice value and click a process action. Scroll the wheel to move the selection. Click PID, CPU or RSS to sort. Click a metric card to expand it and click the chart to go back. In the expanded CPU chart, the wheel scrolls through cores. Click LIVE or HOLD to toggle sampling.
+
+**Press y to confirm a process action after the prompt appears.** Any other key cancels. Force kill prevents cleanup. A lower nice value gives the selected thread higher scheduling priority and usually requires extra privileges. Linux applies nice changes to the process leader. Space only pauses dashboard sampling.
+
+Vitals protects itself and PID 1. It checks the process name and kernel start time again before acting, and verifies the previous nice value for priority changes. The check and action are separate system calls. Normal Linux permissions apply.
 
 ## Reading the graphs
 

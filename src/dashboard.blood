@@ -56,6 +56,114 @@ fn chart(mut g: terminal.Grid,s: State,i: u64,x: u64,y: u64,w: u64,h: u64) {
     }
 }
 
+fn task_top(s: State,h: u64) -> u64 {
+    if s.focus == 0 && !s.inspect { std.num.clamp(h/3+1,8u64,13u64) } else { std.num.min(16u64,h/2+1) }
+}
+
+fn task_offset(s: State,page: u64) -> u64 {
+    let last = std.num.min(s.cursor,delta(page,s.order.len()))
+    std.num.clamp(s.offset,delta(page,s.cursor+1),last)
+}
+
+fn task_width(w: u64) -> u64 { if w >= 108 { w-34 } else { w } }
+fn card_count(s: State,w: u64) -> u64 {
+    if w >= 96 && s.report.ane.detected { 6 } else if w >= 80 { 5 } else { 4 }
+}
+
+fn action_labels() -> [str; 6] { ["x TERM","f KILL","t STOP","r CONT","[ nice-","] nice+"] }
+
+@derive(std.Eq, Copy)
+enum Hit {
+    Blank, Help, Live, Back, Card { index: u64 }, Action { index: u64 },
+    Sort { index: u64 }, Row { line: u64 },
+}
+
+// Resolve clicks and hover feedback against the same grid coordinates.
+fn hit(s: State,w: u64,h: u64,x: u64,y: u64) -> Hit {
+    let top = task_top(s,h)
+    let cols = task_width(w)
+    if y == h-1 && x >= w-8 { return .Help }
+    if y == 0 && x >= w-9 { return .Live }
+    if y >= 2 && y < top-1 {
+        if s.inspect || s.focus != 0 { return .Back }
+        let cards = card_count(s,w)
+        for i in 0..cards {
+            if x > i*w/cards && x < (i+1)*w/cards { return .Card { index: i } }
+        }
+    }
+    if s.inspect && y == top-1 && x >= 2 && x < 62 {
+        let index = (x-2)/10
+        if (x-2)%10 < action_labels()[index].len() { return .Action { index } }
+    }
+    if x < cols && y == top+1 {
+        if x >= 2 && x < 11 { return .Sort { index: 2 } }
+        if x >= cols-20 && x < cols-10 { return .Sort { index: 0 } }
+        if x >= cols-9 { return .Sort { index: 1 } }
+    }
+    if x < cols && y >= top+2 && y < h-1 {
+        let line = y-top-2
+        if task_offset(s,h-top-3)+line < s.order.len() { return .Row { line } }
+    }
+    .Blank
+}
+
+fn mouse(mut s: State,w: u64,h: u64,x: u64,y: u64,kind: u8,button: u8) -> bool needs { std.sys.Fs, std.sys.Process, Priority } {
+    if kind == terminal.MOUSE_LEAVE {
+        let redraw = s.hover != .Blank
+        s.hover = .Blank
+        return redraw
+    }
+    if w < 64 || h < 16 || x >= w || y >= h || s.editing || s.pending.is_some() { return false }
+    let click = kind == terminal.MOUSE_PRESS && button == 0
+    if s.help {
+        if click { s.help = false }
+        return click
+    }
+    let top = task_top(s,h)
+    if kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_DOWN {
+        let up = kind == terminal.MOUSE_SCROLL_UP
+        if y < top && s.focus == 1 && !s.inspect {
+            let _ = key(mut s,if up { terminal.KEY_LEFT } else { terminal.KEY_RIGHT })
+        } else {
+            let _ = key(mut s,if up { 'k' } else { 'j' })
+        }
+        return true
+    }
+    if !click && kind != terminal.MOUSE_MOVE { return false }
+    let target = hit(s,w,h,x,y)
+    if !click {
+        if s.hover == target { return false }
+        s.hover = target
+        return true
+    }
+    s.hover = .Blank
+    match target {
+        .Blank => return false,
+        .Help => s.help = true,
+        .Live => s.paused = !s.paused,
+        .Back => { if s.inspect { s.inspect = false } else { s.focus = 0 } },
+        .Card { index } => s.focus = index+1,
+        .Action { index } => {
+            let _ = key(mut s,action_labels()[index].byte(0).to_u32())
+            return true
+        },
+        .Sort { index } => {
+            s.sort = index
+            s.inspect = false
+            s.pinned = false
+            arrange(mut s)
+        },
+        .Row { line } => {
+            let idx = task_offset(s,h-top-3)+line
+            if idx == s.cursor { s.inspect = !s.inspect }
+            s.cursor = idx
+            s.pinned = true
+        },
+    }
+    s.status = ""
+    true
+}
+
 fn paint(mut g: terminal.Grid,s: State) {
     let w = g.cols
     let h = g.rows
@@ -67,7 +175,7 @@ fn paint(mut g: terminal.Grid,s: State) {
     put(mut g,1,0,18,"▰ BLOOD VITALS",RED,BASE)
     put(mut g,18,0,w-40,"${s.system}  /  ${s.report.cores_tenths.len()} cores",DIM,BASE)
     put(mut g,w-21,0,12,"+/− ${s.span}s",DIM,BASE)
-    put(mut g,w-9,0,9,if s.paused { "Ⅱ HOLD" } else { "● LIVE" },if s.paused { RED } else { MINT },BASE)
+    put(mut g,w-9,0,9,if s.paused { "Ⅱ HOLD" } else { "● LIVE" },if s.paused { RED } else { MINT },if s.hover == .Live { PICK } else { BASE })
     let v = values(s.report)
     let hw = s.report.hardware
     let up = hw.uptime_s
@@ -78,19 +186,26 @@ fn paint(mut g: terminal.Grid,s: State) {
         if hw.battery_percent is .Some(b) { put(mut g,40,1,w-41,"Battery $b%",MINT,BASE) }
         if hw.die_millic is .Some(t) { put(mut g,54,1,w-54,"Die ${t/1000}°C",MINT,BASE) }
     }
-    let top: u64 = if s.focus == 0 && !s.inspect { std.num.clamp(h/3+1,8u64,13u64) } else { std.num.min(16u64,h/2+1) }
+    let top = task_top(s,h)
     if s.inspect {
         let t = s.report.tasks[s.order[s.cursor]]
         block(mut g,1,2,w-2,top-3,PANEL)
-        put(mut g,2,2,w-4,"PID ${t.pid}   ${t.name}   CPU ${pct(t.cpu_tenths)}",RED,PANEL)
+        put(mut g,2,2,w-4,"PID ${t.pid}   ${t.name}   Nice ${t.nice}   CPU ${pct(t.cpu_tenths)}",RED,PANEL)
+        let actions = action_labels()
+        for i in 0..actions.len() {
+            let hot = s.hover == Hit.Action { index: i }
+            let color = if i == 1 { RED } else { MINT }
+            put(mut g,2+i*10,top-1,10,actions[i],if hot { BASE } else { color },if hot { color } else { BASE })
+        }
         chart(mut g,s,0,2,3,w-4,top-6)
         put(mut g,2,top-2,w-4,"Parent ${t.parent}   ${t.threads} threads   RSS ${size(t.rss_kib*1024)}   Esc back",TEXT,PANEL)
     } else if s.focus == 0 {
-        let cards: u64 = if w >= 96 && s.report.ane.detected { 6 } else if w >= 80 { 5 } else { 4 }
+        let cards = card_count(s,w)
         for i in 0..cards {
             let x = i*w/cards+1
             let width = (i+1)*w/cards-x
             block(mut g,x,2,width,top-3,PANEL)
+            if s.hover == (Hit.Card { index: i }) { block(mut g,x,2,1,top-3,if i == 5 { tint(6) } else { tint(i) }) }
             if i == 5 {
                 put(mut g,x+1,2,width-2,"6  ANE",tint(6),PANEL)
                 put(mut g,x+1,3,width-2,ane_usage(s.report.ane),TEXT,PANEL)
@@ -124,7 +239,8 @@ fn paint(mut g: terminal.Grid,s: State) {
             }
         } else { put(mut g,2,top-2,w-4,detail(s.report,i),TEXT,PANEL) }
     }
-    let cols = if w >= 108 { w-34 } else { w }
+    if s.hover == .Back { block(mut g,1,2,1,top-3,MINT) }
+    let cols = task_width(w)
     if cols < w { rail(mut g,s,cols,top) }
     let sort = ["CPU","RSS","PID"][s.sort]
     put(mut g,1,top,cols-2,"TASKS  ${s.order.len()}    sort  $sort    ${s.filter}",MINT,BASE)
@@ -146,16 +262,21 @@ fn paint(mut g: terminal.Grid,s: State) {
     put(mut g,2,top+1,10,"PID",DIM,BASE)
     put(mut g,12,top+1,16,"PROCESS",DIM,BASE)
     put(mut g,cols-34,top+1,34,"STATE   THR   CPU        RSS",DIM,BASE)
+    if s.hover is .Sort { index } {
+        let x = [cols-20,cols-9,2u64][index]
+        put(mut g,x,top+1,3,["CPU","RSS","PID"][index],BASE,MINT)
+    }
     let page = h-top-3
-    let offset = delta(page,s.cursor+1)
+    let offset = task_offset(s,page)
     for k in 0..page {
         let idx = offset+k
         if idx >= s.order.len() { break }
         let t = s.report.tasks[s.order[idx]]
         let y = top+2+k
-        let bg = if idx == s.cursor { PICK } else { BASE }
+        let hot = s.hover == Hit.Row { line: k }
+        let bg = if hot { 0x234551 } else if idx == s.cursor { PICK } else { BASE }
+        if hot || idx == s.cursor { block(mut g,0,y,cols,1,bg) }
         if idx == s.cursor {
-            block(mut g,0,y,cols,1,bg)
             put(mut g,0,y,1,"▌",RED,bg)
         }
         put(mut g,2,y,9,"${t.pid}",DIM,bg)
@@ -171,11 +292,8 @@ fn paint(mut g: terminal.Grid,s: State) {
         put(mut g,cols-9,y,9,size(t.rss_kib*1024),MINT,bg)
     }
     if s.order.is_empty() { put(mut g,2,top+2,w-4,"No matching tasks",DIM,BASE) }
-    let hint = if w >= 80 { "1–6 zoom  0 all  ↑↓  / find  s sort  Enter PID  x term  Space hold  q quit" } else { "1–6 zoom  ↑↓ move  / find  s sort  Enter info  x term  q quit" }
-    if !s.status.is_empty() { hint = s.status.clone() }
-    if s.editing { hint = "Find  / ${s.filter}▏   Enter keep   Esc clear" }
-    if s.pending is .Some(t) { hint = "Send TERM to PID ${t.pid} (${t.name})?  y confirm" }
-    put(mut g,1,h-1,w-1,hint,if s.pending.is_some() { RED } else { DIM },BASE)
+    footer(mut g,s,offset)
+    if s.help { help_panel(mut g) }
 }
 
 fn bar(mut g: terminal.Grid,x: u64,y: u64,w: u64,n: u64,color: u32,bg: u32) {

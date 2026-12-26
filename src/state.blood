@@ -33,13 +33,14 @@ fn detail(r: Report,i: u64) -> str {
 struct Point { pid: u64, start: u64, cpu: u64 }
 
 struct State {
+    help: bool = false, hover: Hit = .Blank,
     system: str = "Linux", first_core: u64 = 0,
     report: Report, order: Vec<u64> = [], sort: u64 = 0, cursor: u64 = 0,
-    filter: str = "", editing: bool = false, inspect: bool = false,
+    offset: u64 = 0, filter: str = "", editing: bool = false, inspect: bool = false,
     focus: u64 = 0, span: u64 = 60, paused: bool = false,
     history: Vec<[Option<u64>; 7]> = [], count: u64 = 0,
     traces: Vec<Vec<Point>> = [],
-    pinned: bool = false, pending: Option<Task> = .None, prompt_visible: bool = false, status: str = "",
+    pinned: bool = false, pending: Option<Request> = .None, prompt_visible: bool = false, status: str = "",
 }
 
 fn arrange(mut s: State) {
@@ -100,22 +101,53 @@ fn refresh(mut s: State,move next: Report) {
     s.status = "PID $pid left the list"
 }
 
-fn terminate(t: Task) -> str needs { std.sys.Fs, std.sys.Process } {
+extern service Priority {
+    fn set(which: i32, who: u32, value: i32) -> i32 = "setpriority";
+}
+
+struct Request { task: Task, label: str, signal: i32 = 0, nice: Option<i32> = .None }
+
+fn request(t: Task,c: u32) -> Option<Request> {
+    match c {
+        'x' => .Some(Request { task: t.clone(), label: "TERM", signal: 15 }),
+        'f' => .Some(Request { task: t.clone(), label: "KILL", signal: std.sys.SIGKILL }),
+        't' => .Some(Request { task: t.clone(), label: "STOP", signal: std.os.SIGSTOP }),
+        'r' => .Some(Request { task: t.clone(), label: "CONT", signal: std.os.SIGCONT }),
+        '[' | ']' => {
+            let n = if c == '[' { t.nice-1 } else { t.nice+1 }
+            .Some(Request { task: t.clone(), label: "Nice $n", nice: .Some(n) })
+        },
+        _ => .None,
+    }
+}
+
+fn perform(req: Request) -> str needs { std.sys.Fs, std.sys.Process, Priority } {
+    let t = req.task
     let pid = t.pid
     if pid <= 1 || pid == std.os.current_pid() { return "Protected PID" }
     let .Some(now) = parse_task(pid,read("/proc/$pid/stat")) else { return "Process unavailable" }
     if now.start != t.start || now.name != t.name { return "Process changed, cancelled" }
-    match (try std.sys.Process.kill(pid,15)) {
-        .Ok(_) => "Sent TERM to $pid",
-        .Err(_) => "TERM failed for $pid",
+    if req.nice is .Some(n) {
+        if now.nice != t.nice { return "Priority changed, cancelled" }
+        if Priority.set(0,pid.to_u32(),n) != 0 { return "Nice failed for $pid (check permissions)" }
+        return "Set PID $pid nice to $n"
+    }
+    match (try std.sys.Process.kill(pid,req.signal)) {
+        .Ok(_) => "Sent ${req.label} to $pid",
+        .Err(_) => "${req.label} failed for $pid",
     }
 }
 
-fn key(mut s: State,c: u32) -> bool needs { std.sys.Fs, std.sys.Process } {
+fn key(mut s: State,c: u32) -> bool needs { std.sys.Fs, std.sys.Process, Priority } {
+    s.hover = .Blank
+    if s.help {
+        if c == '?' || c == terminal.KEY_F1 || c == terminal.KEY_ESCAPE || c == 'q' { s.help = false }
+        return false
+    }
     s.status = ""
-    if s.pending is .Some(t) {
+    if s.pending is .Some(req) {
         // A batched key can cancel, but only confirm after the prompt was drawn.
-        if c == 'y' && s.prompt_visible { s.status = terminate(t) }
+        if c == 'y' && s.prompt_visible { s.status = perform(req) }
         s.pending = .None
         return false
     }
@@ -127,6 +159,7 @@ fn key(mut s: State,c: u32) -> bool needs { std.sys.Fs, std.sys.Process } {
         arrange(mut s)
         return false
     }
+    if c == '?' || c == terminal.KEY_F1 { s.help = true; return false }
     if c == 'q' { return true }
     if c == terminal.KEY_ESCAPE {
         if s.inspect { s.inspect = false }
@@ -153,8 +186,14 @@ fn key(mut s: State,c: u32) -> bool needs { std.sys.Fs, std.sys.Process } {
     if c == 'k' || c == terminal.KEY_UP { s.cursor = delta(1,s.cursor); s.pinned = true }
     if c == terminal.KEY_HOME { s.cursor = 0; s.pinned = false; s.inspect = false }
     if c == terminal.KEY_ENTER { s.inspect = !s.inspect; s.pinned = true }
-    if c == 'x' {
-        s.pending = .Some(s.report.tasks[s.order[s.cursor]].clone())
+    if request(s.report.tasks[s.order[s.cursor]],c) is .Some(req) {
+        if req.nice is .Some(n) {
+            if n < -20 || n > 19 {
+                s.status = "Nice limit reached (-20 to 19)"
+                return false
+            }
+        }
+        s.pending = .Some(req)
         s.prompt_visible = false
         s.pinned = true
     }

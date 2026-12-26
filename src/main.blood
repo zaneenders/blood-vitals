@@ -11,7 +11,10 @@ vitals --json           full snapshot with processes and per-core CPU
 
 1–6 focus   0 overview   +/- time window   ←→ cores   Space pause   q quit
 ↑↓ or j/k follow    Home unpin    s sort    / search    Esc back
-Enter inspect    x request TERM    y confirm
+Enter inspect    x TERM    f KILL    t STOP    r CONT    [ nice-    ] nice+
+? or F1 opens help. Hover over controls for hints in the footer.
+Click a row to select, click again to inspect. Wheel moves selection.
+Press y to confirm process actions. Any other key cancels.
 "#
 
 fn output(s: str) -> u8 needs { std.sys.Stdio } {
@@ -43,7 +46,7 @@ fn snapshot(s: State,cmd: str) -> str {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, terminal.HostSys } {
+    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, Priority } {
         let args = std.os.args()
         let cmd = if args.is_empty() { if std.sys.Stdio.is_tty(1) { "top" } else { "once" } } else { args[0].clone() }
         if cmd == "--help" || cmd == "-h" { return output(HELP) }
@@ -64,7 +67,7 @@ pub fn main() -> u8 {
         s.report.hardware = hardware(src,s.report.core_ids)
         record(mut s)
         if cmd != "top" { return output(snapshot(s,cmd)) }
-        let cfg = tui.RunConfig { alt_screen: true, kitty: true, probes: true }
+        let cfg = tui.RunConfig { alt_screen: true, mouse: true, kitty: true, probes: true }
         let host = tui.open_host(cfg)
         if !host.is_tty() {
             let _ = terminal.Host.close(move host)
@@ -85,6 +88,8 @@ pub fn main() -> u8 {
         while !done && host.is_tty() {
             if rt.modes.want != 0u8 && !host.apply(mut rt.modes) { break }
             if dirty || rt.is_dirty() {
+                let height = rt.rows.to_u64()
+                if height >= 16 { s.offset = task_offset(s,height-task_top(s,height)-3) }
                 let _ = rt.render_with_canvas(host.now(),|mut v| {
                     v.col(.fill()) { v => v.canvas("vitals") }
                 },|_d: tui.engine.Decl,_l: tui.engine.Laid,mut g: terminal.Grid| -> () {
@@ -103,6 +108,13 @@ pub fn main() -> u8 {
             rt.step_host_bytes(buf[0..got.to_u64()],got > 0 && host.last_read_was_report(),host.now(),mut events)
             for ev in events {
                 let _ = rt.route_event(ev)
+                if ev is terminal.Event.Focus { gained: false } || ev is terminal.Event.Resize { .. } {
+                    s.hover = .Blank
+                    dirty = true
+                }
+                if ev is terminal.Event.Mouse { kind,button,col,row,.. } {
+                    if mouse(mut s,rt.cols.to_u64(),rt.rows.to_u64(),col.to_u64(),row.to_u64(),kind,button) { dirty = true }
+                }
                 if ev is terminal.Event.Key { code,mods,kind,.. } && kind != terminal.KEY_RELEASE {
                     if (mods & terminal.MOD_CTRL) != 0 && (code == 'c' || code == 3) { done = true; break }
                     if rt.cols < 64 || rt.rows < 16 {

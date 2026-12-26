@@ -43,7 +43,7 @@ test "CPU hotplug preserves IDs across counters, labels and clocks" {
 }
 
 test "confirmation requires a displayed prompt and cancels on queued input" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, Priority } {
         let s = State { report: report() }
         s.report.tasks[1].pid = 1
         record(mut s)
@@ -57,6 +57,79 @@ test "confirmation requires a displayed prompt and cancels on queued input" {
         s.prompt_visible = true
         assert !key(mut s,'y')
         assert s.status == "Protected PID"
+    }
+}
+
+test "process actions require visible confirmation and protect PID 1" {
+    provide { std.sys.Host, Priority } {
+        let s = State { report: report() }
+        s.report.tasks[1].pid = 1
+        record(mut s)
+        let signals: [i32; 6] = [15,9,19,18,0,0]
+        let labels = action_labels()
+        for i in 0..labels.len() {
+            let c = labels[i].byte(0).to_u32()
+            assert !key(mut s,c)
+            assert !key(mut s,'y') && s.status.is_empty()
+            assert !key(mut s,c)
+            assert s.pending.is_some()
+            if s.pending is .Some(req) {
+                assert req.signal == signals[i]
+                if i == 4 { assert req.nice == .Some(-1) }
+                if i == 5 { assert req.nice == .Some(1) }
+            }
+            s.prompt_visible = true
+            assert !key(mut s,'y') && s.status == "Protected PID"
+        }
+        s.report.tasks[1].nice = -20
+        assert !key(mut s,'[') && s.pending.is_none()
+        s.report.tasks[1].nice = 19
+        assert !key(mut s,']') && s.pending.is_none()
+    }
+}
+
+test "mouse selection, inspection, action guard, sort and charts" {
+    provide { std.sys.Host, Priority } {
+        let s = State { report: report() }
+        record(mut s)
+        let click = terminal.MOUSE_PRESS
+        assert !mouse(mut s,63,16,3,11,click,0)
+        assert !mouse(mut s,120,24,90,11,click,0)
+        assert !mouse(mut s,80,24,3,12,terminal.MOUSE_RELEASE,0)
+        assert mouse(mut s,80,24,3,12,click,0)
+        assert s.cursor == 1 && s.pinned && !s.inspect
+        assert mouse(mut s,80,24,3,12,click,0) && s.inspect
+        assert mouse(mut s,80,24,12,12,click,0)
+        assert s.pending.is_some()
+        if s.pending is .Some(req) { assert req.signal == 9 && req.task.pid == 10 }
+        assert !mouse(mut s,80,24,3,14,click,0)
+        assert !key(mut s,'n')
+        assert mouse(mut s,80,24,5,3,click,0) && !s.inspect
+        assert mouse(mut s,80,24,3,10,click,0) && s.sort == 2
+        assert mouse(mut s,80,24,73,10,click,0) && s.sort == 1
+        assert mouse(mut s,80,24,61,10,click,0) && s.sort == 0
+        assert mouse(mut s,80,24,70,4,click,0) && s.focus == 5
+        assert mouse(mut s,80,24,70,4,click,0) && s.focus == 0
+        assert mouse(mut s,80,24,74,0,click,0) && s.paused
+        assert !key(mut s,'/')
+        assert !mouse(mut s,80,24,3,11,click,0)
+    }
+}
+
+test "wheel follows rows and clicks preserve the scrolled viewport" {
+    provide { std.sys.Host, Priority } {
+        let s = State { report: report() }
+        for i in 0..10 { s.report.tasks.push(fixture(30+i,1,0)) }
+        record(mut s)
+        for _ in 0..7 {
+            assert mouse(mut s,64,16,4,10,terminal.MOUSE_SCROLL_DOWN,0)
+        }
+        s.offset = task_offset(s,5)
+        assert s.offset == 3
+        assert mouse(mut s,64,16,4,11,terminal.MOUSE_PRESS,0)
+        assert s.cursor == 4 && task_offset(s,5) == 3
+        assert mouse(mut s,64,16,4,11,terminal.MOUSE_SCROLL_UP,0)
+        assert s.cursor == 3
     }
 }
 
@@ -138,14 +211,14 @@ test "history bounded and dashboard renders at minimum size" {
 }
 
 test "confirmation is bound to original task and cancellable" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, Priority } {
         let s = State { report: report() }
         record(mut s)
         assert !key(mut s,'x')
         assert s.pending.is_some()
         assert !key(mut s,'n')
         assert s.pending.is_none()
-        assert terminate(fixture(1,0,0)) == "Protected PID"
+        assert perform(Request { task: fixture(1,0,0), label: "TERM", signal: 15 }) == "Protected PID"
     }
 }
 
@@ -172,6 +245,63 @@ test "gpu unavailable differs from zero and power is explicitly labeled" {
     record(mut s)
     assert (s.history[2][4] ?? 0) == 720
     assert snapshot(s,"gpu").contains("72%")
+}
+
+test "help fits the smallest dashboard and blocks actions and click-through" {
+    provide { std.sys.Host, Priority } {
+        let s = State { report: report() }
+        record(mut s)
+        let g = terminal.new_grid(64,16)
+        paint(mut g,s)
+        assert row_text(g,15).contains("? Help")
+        assert !key(mut s,'?') && s.help
+        paint(mut g,s)
+        assert row_text(g,0).contains("Keyboard & mouse")
+        assert row_text(g,9).contains("without cleanup")
+        assert row_text(g,15).contains("click to close")
+        assert !key(mut s,'f') && s.pending.is_none()
+        assert !mouse(mut s,64,16,4,11,terminal.MOUSE_SCROLL_DOWN,0)
+        assert mouse(mut s,64,16,4,11,terminal.MOUSE_PRESS,0)
+        assert !s.help && s.cursor == 0 && !s.inspect
+        assert !key(mut s,terminal.KEY_F1) && s.help
+        assert !key(mut s,terminal.KEY_ESCAPE) && !s.help
+        assert mouse(mut s,64,16,60,15,terminal.MOUSE_PRESS,0) && s.help
+        assert !key(mut s,'?') && !s.help
+        assert !key(mut s,'x')
+        assert !key(mut s,'?') && !s.help && s.pending.is_none()
+        assert !key(mut s,'/')
+        assert !key(mut s,'?') && s.filter == "?" && !s.help
+    }
+}
+
+test "hover highlights controls without selecting or requesting an action" {
+    provide { std.sys.Host, Priority } {
+        let s = State { report: report() }
+        record(mut s)
+        let g = terminal.new_grid(64,16)
+        let motion = terminal.MOUSE_MOVE
+        assert mouse(mut s,64,16,4,3,motion,0)
+        paint(mut g,s)
+        assert row_text(g,15).contains("expand CPU") && s.focus == 0
+        assert !mouse(mut s,64,16,5,3,motion,0)
+        assert mouse(mut s,64,16,4,11,motion,0)
+        paint(mut g,s)
+        assert s.cursor == 0 && row_text(g,15).contains("select this process")
+        assert mouse(mut s,64,16,55,9,motion,0)
+        paint(mut g,s)
+        assert row_text(g,15).contains("resident memory") && s.sort == 0
+        assert !key(mut s,terminal.KEY_ENTER)
+        paint(mut g,s)
+        let normal = terminal.cell_style(g,12,8)
+        assert mouse(mut s,64,16,12,8,motion,0)
+        paint(mut g,s)
+        assert terminal.cell_style(g,12,8).bg != normal.bg
+        assert row_text(g,15).contains("without cleanup") && s.pending.is_none()
+        assert mouse(mut s,64,16,0,0,terminal.MOUSE_LEAVE,0)
+        paint(mut g,s)
+        assert terminal.cell_style(g,12,8).bg == normal.bg
+        assert row_text(g,15).contains("Click an action")
+    }
 }
 
 test "responsive layout keeps core panel clear of task rows" {

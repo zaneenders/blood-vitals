@@ -47,7 +47,7 @@ fn clean(s: str) -> str {
 @derive(std.Json)
 struct Task {
     pid: u64, name: str, state: str, parent: u64, threads: u64,
-    start: u64, ticks: u64, rss_kib: u64 = 0, cpu_tenths: u64 = 0,
+    start: u64, ticks: u64, nice: i32 = 0, rss_kib: u64 = 0, cpu_tenths: u64 = 0,
 }
 
 // comm may contain spaces and closing parentheses.
@@ -60,7 +60,9 @@ fn parse_task(pid: u64, raw: str) -> Option<Task> {
     if w.len() < 22 || raw.trim().len() < tail.len()+2+begin { return .None }
     let end = raw.trim().len()-tail.len()-2
     if !raw.starts_with("${pid} (") { return .None }
-    .Some(Task { pid, name: clean(raw[begin..end]), state: clean(w[0]), parent: number(w[1]),
+    let nice: Option<i64> = try std.num.parse_i64(w[16])
+    let .Some(n) = nice else { return .None }
+    .Some(Task { pid, nice: n.to_i32(), name: clean(raw[begin..end]), state: clean(w[0]), parent: number(w[1]),
         threads: number(w[17]), start: number(w[19]), ticks: number(w[11])+number(w[12]) })
 }
 
