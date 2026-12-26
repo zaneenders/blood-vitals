@@ -93,7 +93,7 @@ test "mouse selection, inspection, action guard, sort and charts" {
         let s = State { report: report() }
         record(mut s)
         let click = terminal.MOUSE_PRESS
-        assert !mouse(mut s,63,16,3,11,click,0)
+        assert !mouse(mut s,31,16,3,11,click,0)
         assert !mouse(mut s,120,24,90,11,click,0)
         assert !mouse(mut s,80,24,3,12,terminal.MOUSE_RELEASE,0)
         assert mouse(mut s,80,24,3,12,click,0)
@@ -116,6 +116,32 @@ test "mouse selection, inspection, action guard, sort and charts" {
     }
 }
 
+fn mouse(mut s: State,w: u64,h: u64,x: u64,y: u64,kind: u8,button: u8) -> bool needs { std.sys.Fs, std.sys.Process, Priority } {
+    mouse_at(mut s,w,h,x,y,kind,button,s.wheel.last+100000000)
+}
+
+test "rapid wheel bursts accelerate, drain in frames and stop on reversal or click" {
+    provide { std.sys.Host, Priority } {
+        let s = State { report: report() }
+        for i in 0..80 { s.report.tasks.push(fixture(30+i,1,0)) }
+        record(mut s)
+        assert scroll_tasks(mut s,10,false,0)
+        assert s.offset == 1 && s.cursor == 1
+        for _ in 0..12 { assert !scroll_tasks(mut s,10,false,1000000) }
+        assert s.wheel.queued == 12 && !scroll_frame(mut s,10,15000000)
+        assert scroll_frame(mut s,10,16000000) && s.offset == 4
+        assert scroll_tasks(mut s,10,true,17000000) && s.offset == 3
+        assert s.wheel.queued == 0
+        for i in 1..7 { let _ = scroll_tasks(mut s,10,false,i*20000000) }
+        assert s.offset > 9
+        assert !scroll_tasks(mut s,10,false,121000000)
+        assert mouse(mut s,45,42,5,20,terminal.MOUSE_PRESS,0)
+        assert s.wheel.queued == 0
+        let before = s.cursor
+        assert scroll_tasks(mut s,22,false,500000000) && s.cursor == before+1
+    }
+}
+
 test "wheel follows rows and clicks preserve the scrolled viewport" {
     provide { std.sys.Host, Priority } {
         let s = State { report: report() }
@@ -125,11 +151,62 @@ test "wheel follows rows and clicks preserve the scrolled viewport" {
             assert mouse(mut s,64,16,4,10,terminal.MOUSE_SCROLL_DOWN,0)
         }
         s.offset = task_offset(s,5)
-        assert s.offset == 3
+        assert s.offset == 7
         assert mouse(mut s,64,16,4,11,terminal.MOUSE_PRESS,0)
-        assert s.cursor == 4 && task_offset(s,5) == 3
+        assert s.cursor == 8 && task_offset(s,5) == 7
         assert mouse(mut s,64,16,4,11,terminal.MOUSE_SCROLL_UP,0)
-        assert s.cursor == 3
+        assert s.cursor == 7 && s.offset == 6
+    }
+}
+
+test "compact scroll preference follows width and leaves keys alone" {
+    provide { std.sys.Host, Priority } {
+        let s = State { report: report() }
+        record(mut s)
+        assert mouse(mut s,45,42,5,41,terminal.MOUSE_PRESS,0)
+        assert s.reverse_compact_scroll
+        assert mouse(mut s,45,42,5,20,terminal.MOUSE_SCROLL_UP,0) && s.cursor == 1
+        assert mouse(mut s,80,42,5,20,terminal.MOUSE_SCROLL_UP,0) && s.cursor == 0
+        assert !key(mut s,'j') && s.cursor == 1
+        assert mouse(mut s,45,42,5,20,terminal.MOUSE_SCROLL_DOWN,0) && s.cursor == 0
+        assert !key(mut s,'i') && !s.reverse_compact_scroll
+    }
+}
+
+test "compact charts stay visible while scrolling and resizing" {
+    provide { std.sys.Host, Priority } {
+        let s = State { report: report() }
+        for i in 0..50 { s.report.tasks.push(fixture(30+i,1,0)) }
+        record(mut s)
+        let g = terminal.new_grid(45,42)
+        for _ in 0..30 {
+            assert mouse(mut s,45,42,12,20,terminal.MOUSE_SCROLL_DOWN,0)
+        }
+        s.offset = task_offset(s,22)
+        assert s.offset == 30
+        paint(mut g,s)
+        assert row_text(g,17).contains("31/52")
+        assert row_text(g,19).contains("job58")
+        for i in 0..5 {
+            let y = metric_row(17,i,5)
+            assert row_text(g,y).contains(if i == 4 { "GPU" } else { label(i) })
+            assert mouse(mut s,45,42,20,y,terminal.MOUSE_PRESS,0) && s.focus == i+1
+            assert mouse(mut s,45,42,20,3,terminal.MOUSE_PRESS,0) && s.focus == 0
+        }
+        assert mouse(mut s,45,42,37,18,terminal.MOUSE_PRESS,0) && s.sort == 1
+        for w in [32u64,40,45,63,64] {
+            let small = terminal.new_grid(w,16)
+            for i in 0..8 {
+                s.focus = i
+                paint(mut small,s)
+                assert row_text(small,0).contains("VITALS")
+                assert row_text(small,task_top(s,w,16)+1).contains("RSS")
+            }
+            s.help = true
+            paint(mut small,s)
+            assert row_text(small,15).contains("close")
+            s.help = false
+        }
     }
 }
 
@@ -374,11 +451,25 @@ test "Aurora memory counts visible DRM clients once and keeps power separate" {
     assert row_text(g,2).contains("7  SYS POWER")
     assert row_text(g,3).contains("RAM 1.0MiB")
     assert hit(s,112,24,108,3) == (Hit.Card { index: 6 })
+    let phone = terminal.new_grid(45,42)
+    paint(mut phone,s)
+    assert row_text(phone,12).contains("RAM 1.0MiB")
+    assert hit(s,45,42,8,16) == (Hit.Card { index: 6 })
     s.report.ane.detected = true
+    let compact = terminal.new_grid(32,16)
+    paint(mut compact,s)
+    assert row_text(compact,6).contains("GPU")
+    assert row_text(compact,7).contains("ANE")
+    assert row_text(compact,8).contains("6.2W")
+    assert hit(s,32,16,8,7) == (Hit.Card { index: 5 })
+    assert hit(s,32,16,8,8) == (Hit.Card { index: 6 })
     paint(mut g,s)
     assert row_text(g,2).contains("6  ANE")
     assert hit(s,112,24,108,3) == (Hit.Card { index: 6 })
     s.focus = 5
+    paint(mut phone,s)
+    assert row_text(phone,13).contains("desktop")
+    assert row_text(phone,14).contains("RAM 1.0MiB")
     let small = terminal.new_grid(64,16)
     paint(mut small,s)
     assert row_text(small,6).contains("desktop")

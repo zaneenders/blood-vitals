@@ -20,7 +20,7 @@ blood build --release -o vitals
 ./vitals --json
 ```
 
-The default command opens the dashboard on a terminal and prints a snapshot when piped. Use `top` to explicitly request the dashboard. The minimum terminal size is 64 × 16. Run `blood check`, `blood test` and `blood lint` for development checks.
+The default command opens the dashboard on a terminal and prints a snapshot when piped. Use `top` to explicitly request the dashboard. The minimum terminal size is 32 × 16. Below 64 columns, Vitals stacks the charts and keeps them visible while you scroll the process list with the wheel, arrow keys or `j` and `k`. Tap a metric to expand it and tap the chart to return. Run `blood check`, `blood test` and `blood lint` for development checks.
 
 ## Explore
 
@@ -45,7 +45,11 @@ Press **?** or **F1**, or click **? Help** in the footer, to open the keyboard a
 | [ / ] | Decrease or increase the nice value by one, from −20 to 19 |
 | q | Quit from the dashboard |
 
-Click a process to select it. Click the selected row to toggle inspection, where you can see the nice value and click a process action. Scroll the wheel to move the selection. Click PID, CPU or RSS to sort. Click a metric card to expand it and click the chart to go back. In the expanded CPU chart, the wheel scrolls through cores. Click LIVE or HOLD to toggle sampling.
+Click a process to select it. Click the selected row to toggle inspection, where you can see the nice value and click a process action. Slow wheel movements scroll one row at a time. Fast swipes accelerate, and reversing direction, clicking or pressing a key cancels queued movement. Click PID, CPU or RSS to sort. Click a metric card to expand it and click the chart to go back. In the expanded CPU chart, the wheel scrolls through cores. Click LIVE or HOLD to toggle sampling.
+
+The compact overview shows GPU utilization or, when available in its place, resident GPU memory labeled **RAM**. Tap **GPU** or press `5` for details. **ANE** shows the Apple Neural Engine when detected. **SYS** shows whole-system power when available.
+
+If swiping moves the selection backwards, tap **Scroll normal** in the compact footer or press `i` to reverse it for this run. Start with `vitals top --reverse-compact-scroll` to enable it immediately. This affects wheel events below 64 columns, including CPU core browsing. Keyboard navigation and wider layouts keep their usual direction.
 
 **Press y to confirm a process action after the prompt appears.** Any other key cancels. Force kill prevents cleanup. A lower nice value gives the selected thread higher scheduling priority and usually requires extra privileges. Linux applies nice changes to the process leader. Space only pauses dashboard sampling.
 

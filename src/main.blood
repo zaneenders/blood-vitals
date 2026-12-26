@@ -4,6 +4,7 @@ const HELP: str = r#"Blood Vitals  ·  Linux system monitor
 
 vitals                  live dashboard (snapshot when piped)
 vitals top              live dashboard
+vitals top --reverse-compact-scroll  reverse wheel input below 64 columns
 vitals once             summary and top 10 processes
 vitals cpu|ram|disk|net|gpu|ane|power  one metric with breakdown
 vitals ps [FILTER]      all matching processes by CPU then RSS
@@ -56,7 +57,8 @@ pub fn main() -> u8 {
         let cmd = if args.is_empty() { if std.sys.Stdio.is_tty(1) { "top" } else { "once" } } else { args[0].clone() }
         if cmd == "--help" || cmd == "-h" { return output(HELP) }
         let commands: Vec<str> = ["top","once","cpu","ram","disk","net","gpu","ane","power","ps","--json"]
-        if !commands.contains(cmd) || args.len() > (if cmd == "ps" { 2 } else { 1 }) {
+        let reverse = cmd == "top" && args.len() == 2 && args[1] == "--reverse-compact-scroll"
+        if !commands.contains(cmd) || args.len() > (if cmd == "ps" || reverse { 2 } else { 1 }) {
             std.sys.Stdio.eprintln(HELP)
             return 2
         }
@@ -68,7 +70,8 @@ pub fn main() -> u8 {
             std.sys.Stdio.eprintln("Vitals requires readable Linux procfs")
             return 1
         }
-        let s = State { report: measure(a,prev), system: distro(), filter: if args.len() == 2 { args[1].clone() } else { "" } }
+        let s = State { report: measure(a,prev), system: distro(), reverse_compact_scroll: reverse,
+            filter: if cmd == "ps" && args.len() == 2 { args[1].clone() } else { "" } }
         s.report.hardware = hardware(src,s.report.core_ids,s.report.tasks)
         record(mut s)
         if cmd != "top" { return output(snapshot(s,cmd)) }
@@ -92,9 +95,14 @@ pub fn main() -> u8 {
         let dirty = true
         while !done && host.is_tty() {
             if rt.modes.want != 0u8 && !host.apply(mut rt.modes) { break }
+            if s.wheel.queued > 0 && rt.rows >= 16 && rt.cols >= 32 {
+                let height = rt.rows.to_u64()
+                let page = height-task_top(s,rt.cols.to_u64(),height)-3
+                if scroll_frame(mut s,page,host.now()) { dirty = true }
+            }
             if dirty || rt.is_dirty() {
                 let height = rt.rows.to_u64()
-                if height >= 16 { s.offset = task_offset(s,height-task_top(s,height)-3) }
+                if height >= 16 { s.offset = task_offset(s,height-task_top(s,rt.cols.to_u64(),height)-3) }
                 let _ = rt.render_with_canvas(host.now(),|mut v| {
                     v.col(.fill()) { v => v.canvas("vitals") }
                 },|_d: tui.engine.Decl,_l: tui.engine.Laid,mut g: terminal.Grid| -> () {
@@ -102,30 +110,36 @@ pub fn main() -> u8 {
                     paint(mut g,s)
                 })
                 if !rt.flush(mut host) { break }
-                s.prompt_visible = s.pending.is_some() && rt.cols >= 64 && rt.rows >= 16
+                s.prompt_visible = s.pending.is_some() && rt.cols >= 32 && rt.rows >= 16
                 dirty = false
             }
             let kd = rt.keys.deadline
             host.sync_input_deadline(kd)
-            let got = host.read(if kd != 0 && kd < deadline { kd } else { deadline },mut buf)
+            let wake = if s.wheel.queued > 0 { std.num.min(deadline,s.wheel.frame) } else { deadline }
+            let got = host.read(if kd != 0 && kd < wake { kd } else { wake },mut buf)
             if got < 0 { break }
             events.clear()
             rt.step_host_bytes(buf[0..got.to_u64()],got > 0 && host.last_read_was_report(),host.now(),mut events)
             for ev in events {
                 let _ = rt.route_event(ev)
                 if ev is terminal.Event.Focus { gained: false } || ev is terminal.Event.Resize { .. } {
+                    s.wheel = Wheel {}
                     s.hover = .Blank
                     dirty = true
                 }
                 if ev is terminal.Event.Mouse { kind,button,col,row,.. } {
-                    if mouse(mut s,rt.cols.to_u64(),rt.rows.to_u64(),col.to_u64(),row.to_u64(),kind,button) { dirty = true }
+                    if mouse_at(mut s,rt.cols.to_u64(),rt.rows.to_u64(),col.to_u64(),row.to_u64(),kind,button,host.now()) { dirty = true }
                 }
                 if ev is terminal.Event.Key { code,mods,kind,.. } && kind != terminal.KEY_RELEASE {
+                    s.wheel = Wheel {}
                     if (mods & terminal.MOD_CTRL) != 0 && (code == 'c' || code == 3) { done = true; break }
-                    if rt.cols < 64 || rt.rows < 16 {
+                    if rt.cols < 32 || rt.rows < 16 {
                         s.pending = .None
                         done = code == 'q'
-                    } else { done = key(mut s,code) }
+                    } else {
+                        done = key(mut s,code)
+                        if code == 'i' && rt.cols < 64 { s.status = "" }
+                    }
                     dirty = true
                     if done { break }
                 }

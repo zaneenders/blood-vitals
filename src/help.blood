@@ -3,6 +3,7 @@ namespace vitals
 fn tooltip(s: State,offset: u64) -> str {
     match s.hover {
         .Blank => "",
+        .Scroll => "Reverse compact scrolling",
         .Help => "Click or press ? / F1 for keyboard and mouse help",
         .Live => if s.paused { "Click or Space to resume sampling" } else { "Click or Space to pause sampling only" },
         .Back => {
@@ -39,6 +40,10 @@ fn footer(mut g: terminal.Grid,s: State,offset: u64) {
     let y = g.rows-1
     let w = g.cols
     if s.pending is .Some(req) {
+        if w < 64 {
+            put(mut g,1,y,w-1,"${req.label} PID ${req.task.pid}? y/n",RED,BASE)
+            return
+        }
         put(mut g,1,y,w-1,"${req.label} PID ${req.task.pid} (${req.task.name})?  y confirm / other cancel",RED,BASE)
         return
     }
@@ -47,7 +52,8 @@ fn footer(mut g: terminal.Grid,s: State,offset: u64) {
         return
     }
     let tip = tooltip(s,offset)
-    let hint = if !tip.is_empty() { tip.clone() }
+    let hint = if w < 64 { s.status.clone() }
+        else if !tip.is_empty() { tip.clone() }
         else if !s.status.is_empty() { s.status.clone() }
         else if s.inspect { "Click an action above   ↑↓ move   Esc back   q quit" }
         else if s.focus == 1 { "Wheel or ← → cores   +/- zoom   0 overview   q quit" }
@@ -55,11 +61,26 @@ fn footer(mut g: terminal.Grid,s: State,offset: u64) {
         else if w >= 88 { "Click cards or rows   Wheel move   Enter actions   / find   s sort   q quit" }
         else { "Click cards/rows   Wheel move   / find   q quit" }
     put(mut g,1,y,w-10,hint,if tip.is_empty() { DIM } else { TEXT },BASE)
+    if w < 64 && s.status.is_empty() {
+        let scroll = if s.reverse_compact_scroll { "Scroll reversed" } else { "Scroll normal" }
+        put(mut g,1,y,16,scroll,MINT,if s.hover == .Scroll { PANEL } else { PICK })
+        if w >= 40 { put(mut g,18,y,11,if s.inspect || s.focus != 0 { "Tap chart" } else { "/ find" },DIM,BASE) }
+        if w >= 45 { put(mut g,w-15,y,6,"q quit",DIM,BASE) }
+    }
     let hot = s.hover == .Help
     put(mut g,w-8,y,8," ? Help ",if hot { BASE } else { MINT },if hot { MINT } else { PICK })
 }
 
 fn help_panel(mut g: terminal.Grid) {
+    if g.cols < 64 {
+        let y = (g.rows-16)/2
+        let lines = ["VITALS   /   Controls","1–7     Expand metric","0       Overview","+ / −   Chart time window","← →     CPU cores","Space   Pause or resume","↑ ↓     Scroll tasks (j/k)","Home    Return to top","s       Sort tasks","/       Search tasks","Enter   Inspect task","x / f   Terminate / kill","t / r   Stop / resume","[ / ]   Nice −1 / +1","Esc     Back    q  Quit","Tap or press ? to close"]
+        block(mut g,0,y,g.cols,16,PANEL)
+        for i in 0..lines.len() {
+            put(mut g,1,y+i,g.cols-2,lines[i],if i == 0 || i == 15 { MINT } else { TEXT },PANEL)
+        }
+        return
+    }
     let x = (g.cols-62)/2
     let y = (g.rows-16)/2
     block(mut g,x,y,62,16,PANEL)
