@@ -163,13 +163,15 @@ test "compact scroll preference follows width and leaves keys alone" {
     provide { std.sys.Host, Priority } {
         let s = State { report: report() }
         record(mut s)
-        assert mouse(mut s,45,42,5,41,terminal.MOUSE_PRESS,0)
         assert s.reverse_compact_scroll
-        assert mouse(mut s,45,42,5,20,terminal.MOUSE_SCROLL_UP,0) && s.cursor == 1
-        assert mouse(mut s,80,42,5,20,terminal.MOUSE_SCROLL_UP,0) && s.cursor == 0
+        assert mouse(mut s,63,42,5,20,terminal.MOUSE_SCROLL_UP,0) && s.cursor == 1
+        assert mouse(mut s,64,42,5,20,terminal.MOUSE_SCROLL_UP,0) && s.cursor == 0
         assert !key(mut s,'j') && s.cursor == 1
         assert mouse(mut s,45,42,5,20,terminal.MOUSE_SCROLL_DOWN,0) && s.cursor == 0
         assert !key(mut s,'i') && !s.reverse_compact_scroll
+        assert mouse(mut s,45,42,5,20,terminal.MOUSE_SCROLL_DOWN,0) && s.cursor == 1
+        assert mouse(mut s,45,42,5,41,terminal.MOUSE_PRESS,0)
+        assert s.reverse_compact_scroll
     }
 }
 
@@ -180,7 +182,7 @@ test "compact charts stay visible while scrolling and resizing" {
         record(mut s)
         let g = terminal.new_grid(45,42)
         for _ in 0..30 {
-            assert mouse(mut s,45,42,12,20,terminal.MOUSE_SCROLL_DOWN,0)
+            assert mouse(mut s,45,42,12,20,terminal.MOUSE_SCROLL_UP,0)
         }
         s.offset = task_offset(s,22)
         assert s.offset == 30

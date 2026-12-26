@@ -40,7 +40,7 @@ struct Wheel {
 
 struct State {
     wheel: Wheel = Wheel {},
-    reverse_compact_scroll: bool = false,
+    reverse_compact_scroll: bool = true,
     help: bool = false, hover: Hit = .Blank,
     system: str = "Linux", first_core: u64 = 0,
     report: Report, order: Vec<u64> = [], sort: u64 = 0, cursor: u64 = 0,

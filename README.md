@@ -49,7 +49,7 @@ Click a process to select it. Click the selected row to toggle inspection, where
 
 The compact overview shows GPU utilization or, when available in its place, resident GPU memory labeled **RAM**. Tap **GPU** or press `5` for details. **ANE** shows the Apple Neural Engine when detected. **SYS** shows whole-system power when available.
 
-If swiping moves the selection backwards, tap **Scroll normal** in the compact footer or press `i` to reverse it for this run. Start with `vitals top --reverse-compact-scroll` to enable it immediately. This affects wheel events below 64 columns, including CPU core browsing. Keyboard navigation and wider layouts keep their usual direction.
+Below 64 columns, wheel and trackpad scrolling are reversed by default, including when browsing CPU cores. Tap **Scroll reversed** in the compact footer or press `i` to switch directions for this run. Keyboard navigation and wider layouts keep their usual direction.
 
 **Press y to confirm a process action after the prompt appears.** Any other key cancels. Force kill prevents cleanup. A lower nice value gives the selected thread higher scheduling priority and usually requires extra privileges. Linux applies nice changes to the process leader. Space only pauses dashboard sampling.
 
