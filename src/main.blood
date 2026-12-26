@@ -74,6 +74,9 @@ pub fn main() -> u8 {
         let ws = host.size()
         let rt = tui.Runtime.new<u8>(ws.ws_col,ws.ws_row,ui.tokens.Theme.Dark,terminal.caps_from_env(),cfg)
         rt.note_host_size(ws)
+        // Save the window title for terminals that support xterm's title stack.
+        let saved_title = host.write(b"\x1b[22;2t")
+        rt.set_title("🩸 Blood Vitals")
         let deadline = host.now()+1000000000
         let buf: [u8; 256] = [0u8; 256]
         let events: Vec<terminal.Event> = []
@@ -122,6 +125,7 @@ pub fn main() -> u8 {
                 }
             }
         }
+        if saved_title { let _ = host.write(b"\x1b[23;2t") }
         terminal.Host.close(move host).to_u8()
     }
 }
