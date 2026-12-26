@@ -1,0 +1,110 @@
+namespace vitals
+
+struct Sources {
+    ane: str = "",
+    gpu: str = "", driver: str = "", model: str = "",
+    temp: str = "", watts: str = "", battery: str = "",
+}
+
+fn dirs(path: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } {
+    std.sys.Fs.list(path) ?? []
+}
+
+fn property(data: str,key: str) -> str {
+    for line in data.lines() {
+        if line.starts_with(key) { return clean(line[key.len()..line.len()]) }
+    }
+    ""
+}
+
+fn discover() -> Sources needs { std.sys.Fs } {
+    let src = Sources {}
+    for e in dirs("/sys/class/accel") {
+        let path = "/sys/class/accel/${e.name}/device"
+        if property(read("$path/uevent"),"DRIVER=") == "ane" { src.ane = path; break }
+    }
+    for e in dirs("/sys/class/drm") {
+        if !e.name.starts_with("card") || e.name.contains("-") { continue }
+        let path = "/sys/class/drm/${e.name}/device"
+        let data = read("$path/uevent")
+        let driver = property(data,"DRIVER=")
+        if driver.is_empty() || driver == "apple-drm" || driver == "simple-framebuffer" { continue }
+        let chip = property(data,"OF_COMPATIBLE_0=")
+        if !src.gpu.is_empty() && read("$path/gpu_busy_percent").is_empty() { continue }
+        src.gpu = path
+        src.driver = driver.clone()
+        src.model = if chip == "apple,agx-t8103" { "Apple M1" } else if !chip.is_empty() { chip.clone() } else { e.name.clone() }
+    }
+    for e in dirs("/sys/class/hwmon") {
+        let path = "/sys/class/hwmon/${e.name}"
+        let name = read("$path/name").trim()
+        if name == "macsmc_soc_die" || name == "coretemp" || name == "k10temp" { src.temp = "$path/temp1_input" }
+        if name == "macsmc_hwmon" {
+            for i in 1..16 {
+                if read("$path/power${i}_label").trim() == "Total System Power" { src.watts = "$path/power${i}_input"; break }
+            }
+        }
+    }
+    for e in dirs("/sys/class/power_supply") {
+        let path = "/sys/class/power_supply/${e.name}"
+        if read("$path/type").trim() == "Battery" { src.battery = path; break }
+    }
+    src
+}
+
+@derive(std.Json)
+struct Hardware {
+    gpu_model: str = "", gpu_driver: str = "", gpu_busy_percent: Option<u64> = .None,
+    vram_used_bytes: Option<u64> = .None, vram_total_bytes: Option<u64> = .None,
+    system_mw: Option<u64> = .None, die_millic: Option<u64> = .None,
+    battery_percent: Option<u64> = .None, battery_state: str = "",
+    mhz: Vec<u64> = [], load: str = "", uptime_s: u64 = 0,
+}
+
+fn sensor(path: str) -> Option<u64> needs { std.sys.Fs } {
+    if path.is_empty() { return .None }
+    let n: Option<u64> = try std.num.parse_u64(read(path).trim())
+    n
+}
+
+fn hardware(src: Sources,ids: Vec<u64>) -> Hardware needs { std.sys.Fs } {
+    let h = Hardware { gpu_model: src.model.clone(), gpu_driver: src.driver.clone(), die_millic: sensor(src.temp) }
+    if !src.gpu.is_empty() {
+        h.gpu_busy_percent = sensor("${src.gpu}/gpu_busy_percent")
+        h.vram_used_bytes = sensor("${src.gpu}/mem_info_vram_used")
+        h.vram_total_bytes = sensor("${src.gpu}/mem_info_vram_total")
+    }
+    if !src.battery.is_empty() {
+        h.battery_percent = sensor("${src.battery}/capacity")
+        h.battery_state = clean(read("${src.battery}/status").trim())
+    }
+    if sensor(src.watts) is .Some(uw) { h.system_mw = .Some(uw/1000) }
+    for i in ids {
+        h.mhz.push(number(read("/sys/devices/system/cpu/cpu$i/cpufreq/scaling_cur_freq").trim())/1000)
+    }
+    let load = words(read("/proc/loadavg"))
+    if load.len() >= 3 { h.load = "${load[0]}  ${load[1]}  ${load[2]}" }
+    let up = read("/proc/uptime").split(".")
+    if !up.is_empty() { h.uptime_s = number(up[0]) }
+    h
+}
+
+fn gpu(h: Hardware) -> str {
+    if h.gpu_model.is_empty() { return "No GPU detected" }
+    let text = "${h.gpu_model}  /  ${h.gpu_driver}"
+    if h.vram_used_bytes is .Some(a) && h.vram_total_bytes is .Some(b) { text.push("   VRAM ${size(a)} / ${size(b)}") }
+    text
+}
+
+fn power(h: Hardware) -> str {
+    let text = ""
+    if h.die_millic is .Some(t) { text.push("Die ${t/1000}°C  ") }
+    if h.system_mw is .Some(m) { text.push("System ${m/1000}.${m%1000/100}W  ") }
+    if h.battery_percent is .Some(b) { text.push("Battery $b% ${h.battery_state}") }
+    text
+}
+
+fn gpu_usage(h: Hardware) -> str {
+    if h.gpu_busy_percent is .Some(p) { return "$p%" }
+    "unavailable"
+}

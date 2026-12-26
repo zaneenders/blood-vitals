@@ -1,0 +1,127 @@
+namespace vitals
+
+const HELP: str = r#"Blood Vitals  ·  Linux system monitor
+
+vitals                  live dashboard (snapshot when piped)
+vitals top              live dashboard
+vitals once             summary and top 10 processes
+vitals cpu|ram|disk|net|gpu|ane  one metric with breakdown
+vitals ps [FILTER]      all matching processes by CPU then RSS
+vitals --json           full snapshot with processes and per-core CPU
+
+1–6 focus   0 overview   +/- time window   ←→ cores   Space pause   q quit
+↑↓ or j/k follow    Home unpin    s sort    / search    Esc back
+Enter inspect    x request TERM    y confirm
+"#
+
+fn output(s: str) -> u8 needs { std.sys.Stdio } {
+    match (try std.sys.Stdio.write_out(s)) { .Ok(_) => 0, .Err(_) => 1 }
+}
+
+fn snapshot(s: State,cmd: str) -> str {
+    if cmd == "--json" { return "${std.json.encode(s.report)}\n" }
+    let hw = s.report.hardware
+    let a = s.report.ane
+    if cmd == "ane" { return "ANE  ${ane_usage(a)}   ${ane_detail(a)}\n" }
+    if cmd == "gpu" { return "GPU  ${gpu(hw)}   Utilization ${gpu_usage(hw)}\n${power(hw)}\n" }
+    let out = ""
+    let v = values(s.report)
+    let names = ["cpu","ram","disk","net"]
+    for i in 0..4 {
+        if cmd == names[i] { return "${label(i)}  ${value(i,v[i])}\n${detail(s.report,i)}\n" }
+        if cmd == "once" { out.push("${label(i)}  ${value(i,v[i])}    ") }
+    }
+    if cmd == "once" { out.push("\nGPU  ${gpu(hw)}   Utilization ${gpu_usage(hw)}\n${power(hw)}\n\n") }
+    if cmd == "once" && a.detected { out.push("ANE  ${ane_usage(a)}   ${ane_detail(a)}\n\n") }
+    out.push("PID\tCPU\tRSS\tSTATE\tNAME\n")
+    for k in 0..s.order.len() {
+        if cmd == "once" && k >= 10 { break }
+        let t = s.report.tasks[s.order[k]]
+        out.push("${t.pid}\t${pct(t.cpu_tenths)}\t${size(t.rss_kib*1024)}\t${t.state}\t${t.name}\n")
+    }
+    out
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, terminal.HostSys } {
+        let args = std.os.args()
+        let cmd = if args.is_empty() { if std.sys.Stdio.is_tty(1) { "top" } else { "once" } } else { args[0].clone() }
+        if cmd == "--help" || cmd == "-h" { return output(HELP) }
+        let commands: Vec<str> = ["top","once","cpu","ram","disk","net","gpu","ane","ps","--json"]
+        if !commands.contains(cmd) || args.len() > (if cmd == "ps" { 2 } else { 1 }) {
+            std.sys.Stdio.eprintln(HELP)
+            return 2
+        }
+        let src = discover()
+        let a = sample(src)
+        std.sys.Clock.sleep(std.time.nanos(250000000))
+        let prev = sample(src)
+        if prev.cores.is_empty() || prev.tasks.is_empty() || prev.mem.is_empty() {
+            std.sys.Stdio.eprintln("Vitals requires readable Linux procfs")
+            return 1
+        }
+        let s = State { report: measure(a,prev), system: distro(), filter: if args.len() == 2 { args[1].clone() } else { "" } }
+        s.report.hardware = hardware(src,s.report.core_ids)
+        record(mut s)
+        if cmd != "top" { return output(snapshot(s,cmd)) }
+        let cfg = tui.RunConfig { alt_screen: true, kitty: true, probes: true }
+        let host = tui.open_host(cfg)
+        if !host.is_tty() {
+            let _ = terminal.Host.close(move host)
+            std.sys.Stdio.eprintln("Use vitals once outside a terminal")
+            return 1
+        }
+        let ws = host.size()
+        let rt = tui.Runtime.new<u8>(ws.ws_col,ws.ws_row,ui.tokens.Theme.Dark,terminal.caps_from_env(),cfg)
+        rt.note_host_size(ws)
+        let deadline = host.now()+1000000000
+        let buf: [u8; 256] = [0u8; 256]
+        let events: Vec<terminal.Event> = []
+        let done = false
+        let dirty = true
+        while !done && host.is_tty() {
+            if rt.modes.want != 0u8 && !host.apply(mut rt.modes) { break }
+            if dirty || rt.is_dirty() {
+                let _ = rt.render_with_canvas(host.now(),|mut v| {
+                    v.col(.fill()) { v => v.canvas("vitals") }
+                },|_d: tui.engine.Decl,_l: tui.engine.Laid,mut g: terminal.Grid| -> () {
+                    terminal.clear(mut g)
+                    paint(mut g,s)
+                })
+                if !rt.flush(mut host) { break }
+                s.prompt_visible = s.pending.is_some() && rt.cols >= 64 && rt.rows >= 16
+                dirty = false
+            }
+            let kd = rt.keys.deadline
+            host.sync_input_deadline(kd)
+            let got = host.read(if kd != 0 && kd < deadline { kd } else { deadline },mut buf)
+            if got < 0 { break }
+            events.clear()
+            rt.step_host_bytes(buf[0..got.to_u64()],got > 0 && host.last_read_was_report(),host.now(),mut events)
+            for ev in events {
+                let _ = rt.route_event(ev)
+                if ev is terminal.Event.Key { code,mods,kind,.. } && kind != terminal.KEY_RELEASE {
+                    if (mods & terminal.MOD_CTRL) != 0 && (code == 'c' || code == 3) { done = true; break }
+                    if rt.cols < 64 || rt.rows < 16 {
+                        s.pending = .None
+                        done = code == 'q'
+                    } else { done = key(mut s,code) }
+                    dirty = true
+                    if done { break }
+                }
+            }
+            if host.now() >= deadline {
+                deadline = host.now()+1000000000
+                if !s.paused {
+                    let next = sample(src)
+                    let r = measure(prev,next)
+                    r.hardware = hardware(src,r.core_ids)
+                    refresh(mut s,move r)
+                    prev = next
+                    dirty = true
+                }
+            }
+        }
+        terminal.Host.close(move host).to_u8()
+    }
+}

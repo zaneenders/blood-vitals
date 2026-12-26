@@ -1,0 +1,59 @@
+namespace vitals
+
+@derive(std.Json)
+struct Ane {
+    detected: bool = false,
+    busy_ns: Option<u64> = .None, jobs: Option<u64> = .None,
+    busy_tenths: Option<u64> = .None, jobs_per_sec_tenths: Option<u64> = .None,
+    wedged: Option<bool> = .None,
+}
+
+fn counter(raw: str,key: str) -> Option<u64> {
+    let v: Option<u64> = try std.num.parse_u64(property(raw,key).trim())
+    v
+}
+
+fn ane_sample(path: str) -> Ane needs { std.sys.Fs } {
+    if path.is_empty() { return Ane {} }
+    let raw = read("$path/ane_stats")
+    let a = Ane { detected: true, busy_ns: counter(raw,"busy_ns "), jobs: counter(raw,"jobs ") }
+    if sensor("$path/wedged") is .Some(w) { a.wedged = .Some(w != 0) }
+    a
+}
+
+fn ane_delta(a: Ane,b: Ane,ns: u64) -> Ane {
+    let r = b.clone()
+    if ns == 0 { return r }
+    if a.busy_ns is .Some(x) && b.busy_ns is .Some(y) && y >= x {
+        r.busy_tenths = .Some(std.num.min(1000u64,(y-x)*1000/ns))
+    }
+    if a.jobs is .Some(x) && b.jobs is .Some(y) && y >= x {
+        r.jobs_per_sec_tenths = .Some((y-x)*10000000000/ns)
+    }
+    r
+}
+
+fn ane_usage(a: Ane) -> str {
+    if a.busy_tenths is .Some(v) { return pct(v) }
+    "n/a"
+}
+
+fn ane_detail(a: Ane) -> str {
+    if !a.detected { return "No Apple Neural Engine detected" }
+    let text = ""
+    if a.jobs is .Some(n) { text.push("$n jobs   ") }
+    if a.jobs_per_sec_tenths is .Some(v) { text.push("${v/10}.${v%10} jobs/s   ") }
+    if a.busy_ns is .Some(t) { text.push("${t/1000000} ms busy") }
+    if a.wedged is .Some(w) && w { text.push("   WEDGED") }
+    text
+}
+
+fn ane_view(mut g: terminal.Grid,s: State,top: u64) {
+    let a = s.report.ane
+    let w = g.cols-4
+    block(mut g,1,2,w+2,top-3,PANEL)
+    put(mut g,2,2,w,"Apple Neural Engine   ${ane_usage(a)}    0 overview",tint(6),PANEL)
+    if a.busy_tenths.is_some() { chart(mut g,s,6,2,3,w,top-6) }
+    else if a.detected { put(mut g,2,3,w,"Busy time unavailable",DIM,PANEL) }
+    put(mut g,2,top-2,w,ane_detail(a),TEXT,PANEL)
+}

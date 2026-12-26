@@ -1,0 +1,73 @@
+# Blood Vitals
+
+A keyboard-driven process manager for Blood OS and Arch Linux, written in Blood using its `tui` runtime and `terminal` grid. It reads Linux procfs and sysfs directly.
+
+## Run
+
+Install the latest [Blood release](https://github.com/anomalyco/blood#get-started) and ensure `blood` and Clang are on your PATH. Run `blood run` in this folder to start the dashboard. To build a local binary and use the CLI, run the following commands.
+
+```sh
+blood build --release -o vitals
+./vitals
+./vitals once
+./vitals ps blood-os
+./vitals cpu
+./vitals ram
+./vitals disk
+./vitals net
+./vitals gpu
+./vitals ane
+./vitals --json
+```
+
+The default command opens the dashboard on a terminal and prints a snapshot when piped. Use `top` to explicitly request the dashboard. The minimum terminal size is 64 × 16. Run `blood check`, `blood test` and `blood lint` for development checks.
+
+## Explore
+
+| Key | Action |
+| --- | --- |
+| 1 / 2 / 3 / 4 / 5 / 6 | Expand CPU, RAM, disk, network, GPU or ANE |
+| ← / → | Scroll the cores in CPU view |
+| 0 | Return to the overview |
+| + / − | Change the window between 30, 60 and 300 active samples |
+| Space | Freeze or resume sampling |
+| ↑ / ↓ or k / j | Follow a process across ranking changes |
+| Home | Follow the highest-ranked row |
+| Enter | Inspect the selected process and its CPU history |
+| / | Filter by name or PID, then Enter to keep |
+| Esc | Back out of inspection, focus or filtering |
+| s | Cycle CPU, resident memory and PID sort |
+| x | Request SIGTERM for the selected PID. Confirm with y or cancel with another key |
+| q | Quit from the dashboard |
+
+Vitals refuses to signal itself or PID 1 and rechecks process name and kernel start time before sending TERM. The check and signal are separate system calls. Normal Linux permissions apply.
+
+## Reading the graphs
+
+The first snapshot uses two samples roughly 250 ms apart. The dashboard then samples about once per second and keeps up to 300 readings in memory. Pauses leave no gap in the graphs. The next rate averages across the pause. Dots mark unfilled columns or missing GPU, system power and ANE readings. A low colored bar marks a measured zero. Each column shows the peak of the available readings when multiple samples share it.
+
+System CPU excludes idle and I/O wait. Process CPU uses 100% per logical CPU and can exceed 100%. CPU and RAM charts use a 100% scale that expands for multithreaded processes. RAM usage is total minus available. Disk and network charts scale to the visible peak and combine both directions. Focus either chart for separate rates.
+
+Network totals exclude loopback and can count traffic across multiple virtual interfaces. Disk totals use whole devices in /sys/block, skipping loop, RAM, zram, device mapper and md layers. Missing counters can appear as zero. Process names use printable ASCII and labels may be clipped on narrow screens.
+
+JSON exposes CPU in tenths of a percent, memory in KiB, and throughput in bytes per second. Process start and CPU ticks use the kernel's procfs units.
+
+Each entry in `core_ids` identifies the Linux CPU for the corresponding entries in `cores_tenths` and `hardware.mhz`. IDs may have gaps. A newly online CPU shows zero utilization until it has two consecutive samples.
+
+## Hardware and screen size
+
+| Environment | Support |
+| --- | --- |
+| Blood OS and Arch Linux ARM on Apple M1 | Tested locally with Aurora GPU and ANE detection |
+| Other Linux systems | Requires readable procfs. Optional hardware readings depend on sysfs and driver support. |
+| macOS and Windows | Unsupported |
+
+Press 5 or run `vitals gpu` to see the detected DRM device and driver. Vitals reads GPU utilization from `gpu_busy_percent` and VRAM usage from `mem_info_vram_*` when available. It displays one GPU, preferring a device with a busy counter. On the Apple M1 with Aurora, utilization may be unavailable. In that case the GPU view can display a separately labeled whole-system power graph from the Apple SMC. Die temperature and power describe the processor package and entire machine respectively.
+
+The JSON `hardware` object contains sensor values. Missing GPU usage is null. CPU clocks use MHz, die temperature uses millidegrees Celsius, and system power uses milliwatts.
+
+At 80 columns the overview includes the GPU tile. At 108 columns a side panel adds per-core activity and clock speeds. Taller terminals show additional memory and throughput details. Process columns adapt to the space left after the panel.
+
+## Apple Neural Engine
+
+Press 6 for ANE history or run `vitals ane`. At 96 columns and wider the overview adds an ANE tile when detected. The driver exposes cumulative busy nanoseconds and jobs in `/sys/class/accel/accel*/device/ane_stats`. Vitals divides the changes by elapsed time to estimate utilization and jobs per second. Zero means the counters did not advance. Missing or reset counters give unavailable rates. JSON includes the raw counters, utilization in tenths of a percent, and jobs per second in tenths under `.ane`.

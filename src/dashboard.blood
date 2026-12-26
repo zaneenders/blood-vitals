@@ -1,0 +1,257 @@
+namespace vitals
+
+const BASE: u32 = 0x10141f
+const PANEL: u32 = 0x192132
+const PICK: u32 = 0x293855
+const TEXT: u32 = 0xe7eef9
+const DIM: u32 = 0x99abc5
+const RED: u32 = 0xff667f
+const MINT: u32 = 0x62e6c4
+
+fn tint(i: u64) -> u32 { [RED,MINT,0xffc577,0x89afff,0xca9cff,0xffc577,0x55daf7][i] }
+
+fn block(mut g: terminal.Grid,x: u64,y: u64,w: u64,h: u64,bg: u32) {
+    terminal.fill_rect(mut g,ui.tokens.Area { x: x.to_u16(), y: y.to_u16(), w: w.to_u16(), h: h.to_u16() },
+        std.text.Char(32),terminal.Style { fg: terminal.hex_color(TEXT), bg: terminal.hex_color(bg), attr: terminal.ATTR_NONE })
+}
+
+fn put(mut g: terminal.Grid,x: u64,y: u64,w: u64,text: str,fg: u32,bg: u32) {
+    let _ = terminal.put_str_clipped(mut g,x,y,w,text,terminal.Style {
+        fg: terminal.hex_color(fg), bg: terminal.hex_color(bg), attr: terminal.ATTR_NONE })
+}
+
+fn reading(s: State,i: u64,slot: u64) -> Option<u64> {
+    if !s.inspect { return s.history[slot][i] }
+    let t = s.report.tasks[s.order[s.cursor]]
+    for p in s.traces[slot] {
+        if p.pid == t.pid && p.start == t.start { return .Some(p.cpu) }
+    }
+    .Some(0)
+}
+
+// Each column shows the peak of its time bucket. Expand short windows across wide screens.
+fn chart(mut g: terminal.Grid,s: State,i: u64,x: u64,y: u64,w: u64,h: u64) {
+    let bins = Vec.filled<Option<u64>>(w,.None)
+    let peak: u64 = if i < 2 || i == 4 || i == 6 { 1000 } else { 1 }
+    let n = std.num.min(s.span,s.count)
+    for k in 0..n {
+        let .Some(v) = reading(s,i,(s.count-1-k)%300) else { continue }
+        peak = std.num.max(peak,v)
+        let first = k*w/s.span
+        let end = std.num.max(first+1,(k+1)*w/s.span)
+        for j in first..end { bins[j] = .Some(std.num.max(bins[j] ?? 0,v)) }
+    }
+    let glyphs = [" ","▁","▂","▃","▄","▅","▆","▇","█"]
+    for j in 0..w {
+        let .Some(v) = bins[j] else {
+            put(mut g,x+w-1-j,y+h-1,1,"·",DIM,PANEL)
+            continue
+        }
+        let height = v*h*8/peak
+        for row in 0..h {
+            let amount = std.num.min(8u64,delta(row*8,height))
+            if amount > 0 { put(mut g,x+w-1-j,y+h-1-row,1,glyphs[amount],tint(i),PANEL) }
+            else if row == 0 { put(mut g,x+w-1-j,y+h-1,1,"▁",tint(i),PANEL) }
+        }
+    }
+}
+
+fn paint(mut g: terminal.Grid,s: State) {
+    let w = g.cols
+    let h = g.rows
+    if w < 64 || h < 16 {
+        if w > 0 && h > 0 { put(mut g,0,0,w,"Vitals needs 64 × 16  ·  q quit",TEXT,BASE) }
+        return
+    }
+    block(mut g,0,0,w,h,BASE)
+    put(mut g,1,0,18,"▰ BLOOD VITALS",RED,BASE)
+    put(mut g,18,0,w-40,"${s.system}  /  ${s.report.cores_tenths.len()} cores",DIM,BASE)
+    put(mut g,w-21,0,12,"+/− ${s.span}s",DIM,BASE)
+    put(mut g,w-9,0,9,if s.paused { "Ⅱ HOLD" } else { "● LIVE" },if s.paused { RED } else { MINT },BASE)
+    let v = values(s.report)
+    let hw = s.report.hardware
+    let up = hw.uptime_s
+    let summary = "Up ${up/3600}h ${up%3600/60}m  ·  Load ${hw.load}"
+    put(mut g,1,1,w-2,summary,DIM,BASE)
+    if w >= 86 { put(mut g,40,1,w-41,power(hw),MINT,BASE) }
+    else {
+        if hw.battery_percent is .Some(b) { put(mut g,40,1,w-41,"Battery $b%",MINT,BASE) }
+        if hw.die_millic is .Some(t) { put(mut g,54,1,w-54,"Die ${t/1000}°C",MINT,BASE) }
+    }
+    let top: u64 = if s.focus == 0 && !s.inspect { std.num.clamp(h/3+1,8u64,13u64) } else { std.num.min(16u64,h/2+1) }
+    if s.inspect {
+        let t = s.report.tasks[s.order[s.cursor]]
+        block(mut g,1,2,w-2,top-3,PANEL)
+        put(mut g,2,2,w-4,"PID ${t.pid}   ${t.name}   CPU ${pct(t.cpu_tenths)}",RED,PANEL)
+        chart(mut g,s,0,2,3,w-4,top-6)
+        put(mut g,2,top-2,w-4,"Parent ${t.parent}   ${t.threads} threads   RSS ${size(t.rss_kib*1024)}   Esc back",TEXT,PANEL)
+    } else if s.focus == 0 {
+        let cards: u64 = if w >= 96 && s.report.ane.detected { 6 } else if w >= 80 { 5 } else { 4 }
+        for i in 0..cards {
+            let x = i*w/cards+1
+            let width = (i+1)*w/cards-x
+            block(mut g,x,2,width,top-3,PANEL)
+            if i == 5 {
+                put(mut g,x+1,2,width-2,"6  ANE",tint(6),PANEL)
+                put(mut g,x+1,3,width-2,ane_usage(s.report.ane),TEXT,PANEL)
+                if s.report.ane.busy_tenths.is_some() { chart(mut g,s,6,x+1,4,width-2,top-5) }
+                continue
+            }
+            if i == 4 { gpu_card(mut g,s,x+1,width-2,top-1); continue }
+            put(mut g,x+1,2,width-1,"${i+1}  ${label(i)}",tint(i),PANEL)
+            put(mut g,x+1,3,width-1,value(i,v[i]),TEXT,PANEL)
+            chart(mut g,s,i,x+1,4,width-2,top-5)
+        }
+        if w < 108 {
+            let r = s.report
+            put(mut g,1,top-1,w-2,"RAM ${size(delta(r.available_kib,r.total_kib)*1024)}   R ${size(r.read_bps)}/s  W ${size(r.write_bps)}/s   ↓ ${size(r.rx_bps)}/s  ↑ ${size(r.tx_bps)}/s",DIM,BASE)
+        }
+    } else if s.focus == 6 {
+        ane_view(mut g,s,top)
+    } else if s.focus == 5 {
+        gpu_view(mut g,s,top)
+    } else {
+        let i = s.focus-1
+        block(mut g,1,2,w-2,top-3,PANEL)
+        put(mut g,2,2,w-4,"${label(i)}   ${value(i,v[i])}      0 overview   + / - zoom",tint(i),PANEL)
+        chart(mut g,s,i,2,3,w-4,top-6)
+        if i == 0 {
+            let cores = s.report.cores_tenths
+            put(mut g,2,top-2,3,"↔",DIM,PANEL)
+            for k in 0..std.num.min(cores.len(),(w-6)/11) {
+                let id = (s.first_core+k)%cores.len()
+                put(mut g,5+k*11,top-2,11,"c${s.report.core_ids[id]} ${pct(cores[id])}",TEXT,PANEL)
+            }
+        } else { put(mut g,2,top-2,w-4,detail(s.report,i),TEXT,PANEL) }
+    }
+    let cols = if w >= 108 { w-34 } else { w }
+    if cols < w { rail(mut g,s,cols,top) }
+    let sort = ["CPU","RSS","PID"][s.sort]
+    put(mut g,1,top,cols-2,"TASKS  ${s.order.len()}    sort  $sort    ${s.filter}",MINT,BASE)
+    if s.filter.is_empty() {
+        let running: u64 = 0
+        let threads: u64 = 0
+        for task in s.report.tasks {
+            if task.state == "R" { running += 1 }
+            threads += task.threads
+        }
+        put(mut g,cols-31,top,30,"$running running   $threads threads",DIM,BASE)
+    }
+    if w >= 72 && w < 96 && s.report.ane.detected && s.filter.is_empty() {
+        put(mut g,28,top,cols-59,"6 ANE ${ane_usage(s.report.ane)}",tint(6),BASE)
+    }
+    let extra: u64 = if cols >= 96 { 28 } else if cols >= 78 { 10 } else { 0 }
+    if extra >= 10 { put(mut g,cols-34-extra,top+1,10,"PPID",DIM,BASE) }
+    if extra == 28 { put(mut g,cols-52,top+1,18,"MEM     CPU LOAD",DIM,BASE) }
+    put(mut g,2,top+1,10,"PID",DIM,BASE)
+    put(mut g,12,top+1,16,"PROCESS",DIM,BASE)
+    put(mut g,cols-34,top+1,34,"STATE   THR   CPU        RSS",DIM,BASE)
+    let page = h-top-3
+    let offset = delta(page,s.cursor+1)
+    for k in 0..page {
+        let idx = offset+k
+        if idx >= s.order.len() { break }
+        let t = s.report.tasks[s.order[idx]]
+        let y = top+2+k
+        let bg = if idx == s.cursor { PICK } else { BASE }
+        if idx == s.cursor {
+            block(mut g,0,y,cols,1,bg)
+            put(mut g,0,y,1,"▌",RED,bg)
+        }
+        put(mut g,2,y,9,"${t.pid}",DIM,bg)
+        put(mut g,12,y,cols-47-extra,t.name,TEXT,bg)
+        if extra >= 10 { put(mut g,cols-34-extra,y,9,"${t.parent}",DIM,bg) }
+        if extra == 28 {
+            put(mut g,cols-52,y,7,pct(t.rss_kib*1000/std.num.max(1u64,s.report.total_kib)),MINT,bg)
+            bar(mut g,cols-44,y,8,t.cpu_tenths,RED,bg)
+        }
+        put(mut g,cols-34,y,6,t.state,DIM,bg)
+        put(mut g,cols-26,y,5,"${t.threads}",DIM,bg)
+        put(mut g,cols-20,y,10,pct(t.cpu_tenths),if t.cpu_tenths > 0 { RED } else { DIM },bg)
+        put(mut g,cols-9,y,9,size(t.rss_kib*1024),MINT,bg)
+    }
+    if s.order.is_empty() { put(mut g,2,top+2,w-4,"No matching tasks",DIM,BASE) }
+    let hint = if w >= 80 { "1–6 zoom  0 all  ↑↓  / find  s sort  Enter PID  x term  Space hold  q quit" } else { "1–6 zoom  ↑↓ move  / find  s sort  Enter info  x term  q quit" }
+    if !s.status.is_empty() { hint = s.status.clone() }
+    if s.editing { hint = "Find  / ${s.filter}▏   Enter keep   Esc clear" }
+    if s.pending is .Some(t) { hint = "Send TERM to PID ${t.pid} (${t.name})?  y confirm" }
+    put(mut g,1,h-1,w-1,hint,if s.pending.is_some() { RED } else { DIM },BASE)
+}
+
+fn bar(mut g: terminal.Grid,x: u64,y: u64,w: u64,n: u64,color: u32,bg: u32) {
+    let used = std.num.min(w,(n*w+999)/1000)
+    for j in 0..w {
+        put(mut g,x+j,y,1,if j < used { "▰" } else { "─" },if j < used { color } else { DIM },bg)
+    }
+}
+
+fn rail(mut g: terminal.Grid,s: State,x: u64,y: u64) {
+    let w = g.cols-x-1
+    let h = g.rows-y-1
+    let r = s.report
+    let hw = r.hardware
+    block(mut g,x,y,w,h,PANEL)
+    put(mut g,x+1,y,w-2,"CORES     activity        MHz",RED,PANEL)
+    let rows = std.num.min(r.cores_tenths.len(),h-2)
+    for k in 0..rows {
+        let id = (s.first_core+k)%r.cores_tenths.len()
+        let v = r.cores_tenths[id]
+        let line = y+1+k
+        put(mut g,x+1,line,4,"c${r.core_ids[id]}",DIM,PANEL)
+        bar(mut g,x+5,line,w-19,v,RED,PANEL)
+        put(mut g,x+w-13,line,7,pct(v),TEXT,PANEL)
+        if id < hw.mhz.len() && hw.mhz[id] > 0 { put(mut g,x+w-6,line,6,"${hw.mhz[id]}",DIM,PANEL) }
+    }
+    let line = y+rows+2
+    let details = [
+        "RAM    ${size(delta(r.available_kib,r.total_kib)*1024)} / ${size(r.total_kib*1024)}",
+        "Cache  ${size(r.cached_kib*1024)}",
+        "Swap   ${size(r.swap_used_kib*1024)}",
+        "Read   ${size(r.read_bps)}/s",
+        "Write  ${size(r.write_bps)}/s",
+        "Down   ${size(r.rx_bps)}/s",
+        "Up     ${size(r.tx_bps)}/s",
+        "GPU    ${gpu(hw)}",
+        "Load   ${hw.load}",
+    ]
+    for j in 0..details.len() {
+        if line+j >= g.rows-1 { break }
+        put(mut g,x+1,line+j,w-2,details[j],if j < 3 { MINT } else if j < 5 { tint(2) } else { tint(3) },PANEL)
+    }
+}
+
+fn gpu_card(mut g: terminal.Grid,s: State,x: u64,w: u64,bottom: u64) {
+    let hw = s.report.hardware
+    let color = tint(4)
+    put(mut g,x,2,w,"5  GPU",color,PANEL)
+    if hw.gpu_busy_percent.is_some() {
+        put(mut g,x,3,w,gpu_usage(hw),TEXT,PANEL)
+        chart(mut g,s,4,x,4,w,bottom-4)
+    } else {
+        put(mut g,x,3,w,if hw.gpu_model.is_empty() { "Undetected" } else { hw.gpu_model.clone() },TEXT,PANEL)
+        put(mut g,x,4,w,hw.gpu_driver,DIM,PANEL)
+        put(mut g,x,5,w,"Usage n/a",DIM,PANEL)
+        if bottom >= 8 && hw.system_mw is .Some(m) {
+            put(mut g,x,6,w,"System ${m/1000}.${m%1000/100}W",tint(5),PANEL)
+            chart(mut g,s,5,x,7,w,bottom-7)
+        }
+    }
+}
+
+fn gpu_view(mut g: terminal.Grid,s: State,top: u64) {
+    let hw = s.report.hardware
+    let w = g.cols-4
+    block(mut g,1,2,w+2,top-3,PANEL)
+    put(mut g,2,2,w,"GPU   ${gpu(hw)}",tint(4),PANEL)
+    if hw.gpu_busy_percent.is_some() {
+        put(mut g,2,3,w,"GPU utilization   ${gpu_usage(hw)}",TEXT,PANEL)
+        chart(mut g,s,4,2,4,w,top-7)
+    } else {
+        put(mut g,2,3,w,"GPU utilization unavailable   /   0 overview",DIM,PANEL)
+        if hw.system_mw.is_some() {
+            put(mut g,2,4,w,"Whole-system power (W)",tint(5),PANEL)
+            chart(mut g,s,5,2,5,w,top-8)
+        }
+    }
+    put(mut g,2,top-2,w,power(hw),TEXT,PANEL)
+}

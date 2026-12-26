@@ -1,0 +1,162 @@
+namespace vitals
+
+fn pct(n: u64) -> str { "${n/10}.${n%10}%" }
+fn size(n: u64) -> str {
+    let units = ["B","KiB","MiB","GiB","TiB"]
+    let d: u64 = 1
+    let i: u64 = 0
+    while n/d >= 1024 && i < 4 { d *= 1024; i += 1 }
+    if i == 0 { return "${n}B" }
+    "${n/d}.${n%d*10/d}${units[i]}"
+}
+
+fn values(r: Report) -> [u64; 4] {
+    [r.cpu_tenths,delta(r.available_kib,r.total_kib)*1000/std.num.max(1u64,r.total_kib),
+        r.read_bps+r.write_bps,r.rx_bps+r.tx_bps]
+}
+
+fn label(i: u64) -> str { ["CPU","RAM","DISK","NET"][i].clone() }
+fn value(i: u64,n: u64) -> str { if i < 2 { pct(n) } else { "${size(n)}/s" } }
+
+fn detail(r: Report,i: u64) -> str {
+    if i == 0 {
+        let out = ""
+        for k in 0..r.cores_tenths.len() { out.push("c${r.core_ids[k]} ${pct(r.cores_tenths[k])}  ") }
+        return out
+    }
+    if i == 1 { return "Used ${size(delta(r.available_kib,r.total_kib)*1024)} / ${size(r.total_kib*1024)}   Cache ${size(r.cached_kib*1024)}   Swap ${size(r.swap_used_kib*1024)}" }
+    if i == 2 { return "Read ${size(r.read_bps)}/s   Write ${size(r.write_bps)}/s" }
+    "Receive ${size(r.rx_bps)}/s   Send ${size(r.tx_bps)}/s"
+}
+
+@derive(Copy)
+struct Point { pid: u64, start: u64, cpu: u64 }
+
+struct State {
+    system: str = "Linux", first_core: u64 = 0,
+    report: Report, order: Vec<u64> = [], sort: u64 = 0, cursor: u64 = 0,
+    filter: str = "", editing: bool = false, inspect: bool = false,
+    focus: u64 = 0, span: u64 = 60, paused: bool = false,
+    history: Vec<[Option<u64>; 7]> = [], count: u64 = 0,
+    traces: Vec<Vec<Point>> = [],
+    pinned: bool = false, pending: Option<Task> = .None, prompt_visible: bool = false, status: str = "",
+}
+
+fn arrange(mut s: State) {
+    let rows: Vec<u64> = []
+    let needle = std.text.ascii_lower_str(s.filter)
+    for i in 0..s.report.tasks.len() {
+        let t = s.report.tasks[i]
+        if needle.is_empty() || std.text.ascii_lower_str(t.name).contains(needle) || "${t.pid}".contains(needle) { rows.push(i) }
+    }
+    rows.sort_by(|i: u64,j: u64| -> Ordering {
+        let a = s.report.tasks[i]
+        let b = s.report.tasks[j]
+        if s.sort == 0 && a.cpu_tenths != b.cpu_tenths { return b.cpu_tenths.cmp(a.cpu_tenths) }
+        if s.sort != 2 && a.rss_kib != b.rss_kib { return b.rss_kib.cmp(a.rss_kib) }
+        a.pid.cmp(b.pid)
+    })
+    s.order = rows
+    s.cursor = 0
+}
+
+fn record(mut s: State) {
+    let v = values(s.report)
+    let point: [Option<u64>; 7] = [.Some(v[0]),.Some(v[1]),.Some(v[2]),.Some(v[3]),
+        .None,s.report.hardware.system_mw,s.report.ane.busy_tenths]
+    if s.report.hardware.gpu_busy_percent is .Some(p) { point[4] = .Some(p*10) }
+    let trace: Vec<Point> = []
+    for t in s.report.tasks {
+        if t.cpu_tenths > 0 { trace.push(Point { pid: t.pid, start: t.start, cpu: t.cpu_tenths }) }
+    }
+    if s.count < 300 {
+        s.history.push(point)
+        s.traces.push(move trace)
+    } else {
+        s.history[s.count%300] = point
+        s.traces[s.count%300] = trace
+    }
+    s.count += 1
+    arrange(mut s)
+}
+
+fn refresh(mut s: State,move next: Report) {
+    let pid: u64 = 0
+    let start: u64 = 0
+    if s.pinned && s.cursor < s.order.len() {
+        let t = s.report.tasks[s.order[s.cursor]]
+        pid = t.pid
+        start = t.start
+    }
+    s.report = next
+    record(mut s)
+    if pid == 0 { return }
+    for k in 0..s.order.len() {
+        let t = s.report.tasks[s.order[k]]
+        if t.pid == pid && t.start == start { s.cursor = k; return }
+    }
+    s.inspect = false
+    s.pinned = false
+    s.status = "PID $pid left the list"
+}
+
+fn terminate(t: Task) -> str needs { std.sys.Fs, std.sys.Process } {
+    let pid = t.pid
+    if pid <= 1 || pid == std.os.current_pid() { return "Protected PID" }
+    let .Some(now) = parse_task(pid,read("/proc/$pid/stat")) else { return "Process unavailable" }
+    if now.start != t.start || now.name != t.name { return "Process changed, cancelled" }
+    match (try std.sys.Process.kill(pid,15)) {
+        .Ok(_) => "Sent TERM to $pid",
+        .Err(_) => "TERM failed for $pid",
+    }
+}
+
+fn key(mut s: State,c: u32) -> bool needs { std.sys.Fs, std.sys.Process } {
+    s.status = ""
+    if s.pending is .Some(t) {
+        // A batched key can cancel, but only confirm after the prompt was drawn.
+        if c == 'y' && s.prompt_visible { s.status = terminate(t) }
+        s.pending = .None
+        return false
+    }
+    if s.editing {
+        if c == terminal.KEY_ESCAPE { s.filter = ""; s.editing = false }
+        else if c == terminal.KEY_ENTER { s.editing = false }
+        else if c == terminal.KEY_BACKSPACE && !s.filter.is_empty() { s.filter = s.filter[0..s.filter.len()-1].clone() }
+        else if c >= 32 && c < 127 { s.filter.push_char(std.text.Char(c)) }
+        arrange(mut s)
+        return false
+    }
+    if c == 'q' { return true }
+    if c == terminal.KEY_ESCAPE {
+        if s.inspect { s.inspect = false }
+        else if s.focus != 0 { s.focus = 0 }
+        else { s.filter = ""; s.pinned = false; arrange(mut s) }
+    }
+    if c >= '0' && c <= '6' { s.focus = (c-'0').to_u64(); s.inspect = false }
+    if s.focus == 1 && !s.inspect && !s.report.cores_tenths.is_empty() {
+        let n = s.report.cores_tenths.len()
+        if c == terminal.KEY_RIGHT { s.first_core = (s.first_core+1)%n }
+        if c == terminal.KEY_LEFT { s.first_core = (s.first_core+n-1)%n }
+    }
+    if c == '+' || c == '=' { s.span = if s.span > 60 { 60 } else { 30 } }
+    if c == '-' { s.span = if s.span < 60 { 60 } else { 300 } }
+    if c == ' ' { s.paused = !s.paused }
+    if c == '/' || c == 's' {
+        s.inspect = false
+        s.pinned = false
+        if c == '/' { s.editing = true; s.filter = "" } else { s.sort = (s.sort+1)%3 }
+        arrange(mut s)
+    }
+    if s.order.is_empty() { return false }
+    if c == 'j' || c == terminal.KEY_DOWN { s.cursor = std.num.min(s.cursor+1,s.order.len()-1); s.pinned = true }
+    if c == 'k' || c == terminal.KEY_UP { s.cursor = delta(1,s.cursor); s.pinned = true }
+    if c == terminal.KEY_HOME { s.cursor = 0; s.pinned = false; s.inspect = false }
+    if c == terminal.KEY_ENTER { s.inspect = !s.inspect; s.pinned = true }
+    if c == 'x' {
+        s.pending = .Some(s.report.tasks[s.order[s.cursor]].clone())
+        s.prompt_visible = false
+        s.pinned = true
+    }
+    false
+}

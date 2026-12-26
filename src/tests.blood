@@ -1,0 +1,220 @@
+namespace vitals
+
+fn fixture(pid: u64,start: u64,cpu: u64) -> Task {
+    Task { pid, start, cpu_tenths: cpu, name: "job$pid", parent: 1, threads: 2, state: "R", ticks: 9 }
+}
+
+fn report() -> Report {
+    let r = measure(Sample { ns: 0 },Sample { ns: 1 })
+    r.tasks.push(fixture(10,1,400))
+    r.tasks.push(fixture(20,2,700))
+    r
+}
+
+test "truncated UTF-8 keeps the task and its resident memory" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/stat",b"23 (job\xc3) R 5 0 0 0 0 0 0 0 0 0 21 3 0 0 0 0 7 0 99 0 0\n")?
+        std.sys.Fs.write("/status",b"Name:\tjob\xc3\nVmRSS:\t512 kB\n")?
+        let t = parse_task(23,read("/stat"))
+        assert t.is_some()
+        if t is .Some(task) { assert task.name == "job?" && task.start == 99 }
+        assert field(read("/status"),"VmRSS:") == 512
+    }
+}
+
+test "CPU hotplug preserves IDs across counters, labels and clocks" {
+    let a = Sample { ns: 0, cores: parse_cores("cpu 100 0 0 100 0 0 0 0\ncpu0 10 0 0 10 0 0 0 0\ncpu2 90 0 0 90 0 0 0 0\n") }
+    let b = Sample { ns: 1000000000, cores: parse_cores("cpu 150 0 0 150 0 0 0 0\ncpu2 115 0 0 165 0 0 0 0\ncpu4 5 0 0 5 0 0 0 0\n") }
+    let r = measure(a,b)
+    assert r.cpu_tenths == 500
+    assert r.core_ids[0] == 2 && r.core_ids[1] == 4
+    assert r.cores_tenths[0] == 250 && r.cores_tenths[1] == 0
+    assert detail(r,0).contains("c2 25.0%")
+    provide { std.sys.MemFs } {
+        let path = ""
+        for part in ["sys","devices","system","cpu","cpu2","cpufreq"] {
+            path.push("/$part")
+            std.sys.Fs.create_dir(path)?
+        }
+        std.sys.Fs.write("$path/scaling_cur_freq",b"1704000")?
+        let hw = hardware(Sources {},r.core_ids)
+        assert hw.mhz[0] == 1704 && hw.mhz[1] == 0
+    }
+}
+
+test "confirmation requires a displayed prompt and cancels on queued input" {
+    provide { std.sys.Host } {
+        let s = State { report: report() }
+        s.report.tasks[1].pid = 1
+        record(mut s)
+        let keys: Vec<u32> = ['n','y']
+        for c in keys {
+            assert !key(mut s,'x')
+            assert !key(mut s,c)
+            assert s.pending.is_none() && s.status.is_empty()
+        }
+        assert !key(mut s,'x')
+        s.prompt_visible = true
+        assert !key(mut s,'y')
+        assert s.status == "Protected PID"
+    }
+}
+
+test "missing sensor samples remain gaps next to measured zeros" {
+    let s = State { report: report() }
+    record(mut s)
+    s.report.hardware.gpu_busy_percent = .Some(0)
+    s.report.hardware.system_mw = .Some(0)
+    s.report.ane.busy_tenths = .Some(0)
+    record(mut s)
+    let g = terminal.new_grid(60,3)
+    for i in 4..7 {
+        chart(mut g,s,i,0,0,60,3)
+        assert terminal.cell_text(g,58,2) == "·"
+        assert terminal.cell_text(g,59,2) == "▁"
+    }
+}
+
+test "proc stat name delimiters and control characters" {
+    let t = parse_task(23,"23 (a) b\nc) R 5 0 0 0 0 0 0 0 0 0 21 3 0 0 0 0 7 0 99 0 0\n")
+    assert t.is_some()
+    if t is .Some(task) {
+        assert task.name == "a) b?c"
+        assert task.parent == 5 && task.threads == 7 && task.start == 99 && task.ticks == 24
+    }
+    assert parse_task(23,"23 (gone)").is_none()
+}
+
+test "rates respect actual time and counter resets" {
+    assert rate(123,623,250) == 2000
+    assert rate(623,0,250) == 0
+    let a = Sample { ns: 0, cores: [Core { total: 100, idle: 20 }] }
+    let b = Sample { ns: 1000000000, cores: [Core { total: 200, idle: 95 }], mem: "MemTotal: 100 kB\nMemAvailable: 20 kB\n" }
+    let r = measure(a,b)
+    assert r.cpu_tenths == 250
+    assert values(r)[1] == 800
+}
+
+test "filter, keep identity through reranking and discard reused pid" {
+    let s = State { report: report() }
+    record(mut s)
+    assert s.order[0] == 1
+    s.filter = "JOB1"
+    arrange(mut s)
+    assert s.order.len() == 1 && s.order[0] == 0
+    s.filter = ""
+    arrange(mut s)
+    s.pinned = true
+    s.inspect = true
+    let r = report()
+    r.tasks[1].cpu_tenths = 0
+    refresh(mut s,move r)
+    assert s.cursor == 1 && (reading(s,0,0) ?? 1) == 700 && (reading(s,0,1) ?? 1) == 0
+    let changed = report()
+    changed.tasks[1].start = 3
+    refresh(mut s,move changed)
+    assert !s.inspect && !s.pinned
+}
+
+test "history bounded and dashboard renders at minimum size" {
+    let s = State { report: report() }
+    for i in 0..302 {
+        s.report.cpu_tenths = i
+        record(mut s)
+    }
+    assert s.history.len() == 300 && (s.history[1][0] ?? 0) == 301
+    let g = terminal.new_grid(64,16)
+    for i in 0..5 {
+        s.focus = i
+        paint(mut g,s)
+        assert terminal.cell_text(g,3,0) == "B"
+    }
+    s.inspect = true
+    paint(mut g,s)
+    assert terminal.cell_text(g,2,2) == "P"
+    let tiny = terminal.new_grid(16,3)
+    paint(mut tiny,s)
+    assert terminal.cell_text(tiny,0,0) == "V"
+}
+
+test "confirmation is bound to original task and cancellable" {
+    provide { std.sys.Host } {
+        let s = State { report: report() }
+        record(mut s)
+        assert !key(mut s,'x')
+        assert s.pending.is_some()
+        assert !key(mut s,'n')
+        assert s.pending.is_none()
+        assert terminate(fixture(1,0,0)) == "Protected PID"
+    }
+}
+
+fn row_text(g: terminal.Grid,y: u64) -> str {
+    let line = ""
+    for x in 0..g.cols { line.push(terminal.cell_text(g,x,y)) }
+    line
+}
+
+test "gpu unavailable differs from zero and power is explicitly labeled" {
+    let s = State { report: report(), focus: 5 }
+    s.report.hardware = Hardware { gpu_model: "Apple M1", gpu_driver: "aurora", system_mw: .Some(8200) }
+    record(mut s)
+    let g = terminal.new_grid(80,24)
+    paint(mut g,s)
+    assert row_text(g,3).contains("unavailable")
+    assert row_text(g,4).contains("Whole-system power")
+    assert snapshot(s,"gpu").contains("Apple M1")
+    s.report.hardware.gpu_busy_percent = .Some(0)
+    record(mut s)
+    paint(mut g,s)
+    assert row_text(g,3).contains("0%")
+    s.report.hardware.gpu_busy_percent = .Some(72)
+    record(mut s)
+    assert (s.history[2][4] ?? 0) == 720
+    assert snapshot(s,"gpu").contains("72%")
+}
+
+test "responsive layout keeps core panel clear of task rows" {
+    let s = State { report: report() }
+    s.report.core_ids.push(0)
+    s.report.cores_tenths.push(513)
+    s.report.hardware.mhz.push(1704)
+    record(mut s)
+    for w in [64u64,78,80,96,108,112,130,160] {
+        for h in [16u64,24,40] {
+            let g = terminal.new_grid(w,h)
+            for i in 0..7 {
+                s.focus = i
+                paint(mut g,s)
+                assert row_text(g,h-1).contains("q quit")
+                if w >= 108 && i == 0 {
+                    let top = std.num.clamp(h/3+1,8u64,13u64)
+                    assert row_text(g,top+1).contains("1704")
+                    assert row_text(g,top+2).contains("job20")
+                }
+            }
+        }
+    }
+}
+
+test "ANE time, jobs, idle, reset and missing data" {
+    let raw = "busy_ns 125000000\njobs 3\n"
+    let a = Ane { detected: true, busy_ns: .Some(0), jobs: .Some(0) }
+    let b = Ane { detected: true, busy_ns: counter(raw,"busy_ns "), jobs: counter(raw,"jobs ") }
+    let measured = ane_delta(a,b,500000000)
+    assert ane_usage(measured) == "25.0%"
+    assert ane_detail(measured).contains("6.0 jobs/s")
+    assert ane_usage(ane_delta(b,b,1000000000)) == "0.0%"
+    assert ane_usage(ane_delta(b,a,1000000000)) == "n/a"
+    assert counter("jobs 0","busy_ns ").is_none()
+    let s = State { report: report() }
+    s.report.ane = measured.clone()
+    record(mut s)
+    let g = terminal.new_grid(120,30)
+    paint(mut g,s)
+    assert row_text(g,2).contains("6  ANE")
+    s.focus = 6
+    paint(mut g,s)
+    assert row_text(g,2).contains("Apple Neural Engine   25.0%")
+    assert snapshot(s,"ane").contains("3 jobs")
+}
