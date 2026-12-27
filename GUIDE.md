@@ -81,7 +81,7 @@ Vitals reads Aurora data from accessible Linux `/proc/<pid>/fdinfo` entries. Per
 
 Press **7** for whole-system power history or run `vitals power` for a single reading. In layouts of 64 columns or more, the overview adds the power card when the sensor is available and there are at least 112 columns with ANE or 96 without it. The reading includes the whole machine. Press **0** to return to the overview.
 
-Vitals displays one DRM device, preferring a GPU with a `gpu_busy_percent` counter. It reads VRAM usage from `mem_info_vram_*` when available.
+Vitals displays one DRM device, preferring a GPU with a `gpu_busy_percent` counter. It reads VRAM usage from `mem_info_vram_*` when available. If the NVIDIA driver lacks a utilization counter, Vitals runs `nvidia-smi` once per sample for the selected PCI device to read utilization and VRAM. Keep `nvidia-smi` on your `PATH` for these readings.
 
 ## Apple Neural Engine
 

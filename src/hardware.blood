@@ -3,6 +3,7 @@ namespace vitals
 struct Sources {
     ane: str = "",
     gpu: str = "", driver: str = "", model: str = "",
+    gpu_slot: str = "",
     temp: str = "", watts: str = "", battery: str = "",
 }
 
@@ -33,7 +34,13 @@ fn discover() -> Sources needs { std.sys.Fs } {
         if !src.gpu.is_empty() && read("$path/gpu_busy_percent").is_empty() { continue }
         src.gpu = path
         src.driver = driver.clone()
+        src.gpu_slot = property(data,"PCI_SLOT_NAME=")
         src.model = if chip == "apple,agx-t8103" { "Apple M1" } else if !chip.is_empty() { chip.clone() } else { e.name.clone() }
+        if driver == "nvidia" && !src.gpu_slot.is_empty() {
+            let info = read("/proc/driver/nvidia/gpus/${src.gpu_slot}/information")
+            let model = property(info.replace("\t"," "),"Model:").trim()
+            if !model.is_empty() { src.model = model }
+        }
     }
     for e in dirs("/sys/class/hwmon") {
         let path = "/sys/class/hwmon/${e.name}"
@@ -68,13 +75,16 @@ fn sensor(path: str) -> Option<u64> needs { std.sys.Fs } {
     n
 }
 
-fn hardware(src: Sources,ids: Vec<u64>,tasks: Vec<Task>) -> Hardware needs { std.sys.Fs } {
+fn hardware(src: Sources,ids: Vec<u64>,tasks: Vec<Task>) -> Hardware needs { std.sys.Fs, std.sys.Process } {
     let h = Hardware { gpu_model: src.model.clone(), gpu_driver: src.driver.clone(), die_millic: sensor(src.temp) }
     if !src.gpu.is_empty() {
         if src.driver == "aurora" { h.gpu_clients = aurora_clients(tasks) }
         h.gpu_busy_percent = sensor("${src.gpu}/gpu_busy_percent")
         h.vram_used_bytes = sensor("${src.gpu}/mem_info_vram_used")
         h.vram_total_bytes = sensor("${src.gpu}/mem_info_vram_total")
+        if src.driver == "nvidia" && !src.gpu_slot.is_empty() && h.gpu_busy_percent.is_none() {
+            nvidia_sample(mut h,src.gpu_slot)
+        }
     }
     if !src.battery.is_empty() {
         h.battery_percent = sensor("${src.battery}/capacity")

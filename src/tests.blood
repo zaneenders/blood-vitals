@@ -30,7 +30,7 @@ test "CPU hotplug preserves IDs across counters, labels and clocks" {
     assert r.core_ids[0] == 2 && r.core_ids[1] == 4
     assert r.cores_tenths[0] == 250 && r.cores_tenths[1] == 0
     assert detail(r,0).contains("c2 25.0%")
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
         let path = ""
         for part in ["sys","devices","system","cpu","cpu2","cpufreq"] {
             path.push("/$part")
@@ -40,6 +40,18 @@ test "CPU hotplug preserves IDs across counters, labels and clocks" {
         let hw = hardware(Sources {},r.core_ids,r.tasks)
         assert hw.mhz[0] == 1704 && hw.mhz[1] == 0
     }
+}
+
+test "NVIDIA distinguishes idle from missing counters and converts MiB to bytes" {
+    let h = Hardware {}
+    parse_nvidia(mut h,"0, 31, 8192\n")
+    assert gpu_usage(h) == "0%"
+    assert h.vram_used_bytes == .Some(32505856)
+    assert h.vram_total_bytes == .Some(8589934592)
+    let partial = Hardware {}
+    parse_nvidia(mut partial,"[N/A], [N/A], 8192")
+    assert partial.gpu_busy_percent.is_none() && partial.vram_used_bytes.is_none()
+    assert partial.vram_total_bytes == .Some(8589934592)
 }
 
 test "confirmation requires a displayed prompt and cancels on queued input" {

@@ -1,5 +1,30 @@
 namespace vitals
 
+fn nvidia_sample(mut h: Hardware,slot: str) needs { std.sys.Process } {
+    let cmd = std.sys.command("nvidia-smi")
+    std.sys.arg(mut cmd,"--id=$slot")
+    std.sys.arg(mut cmd,"--query-gpu=utilization.gpu,memory.used,memory.total")
+    std.sys.arg(mut cmd,"--format=csv,noheader,nounits")
+    std.sys.timeout(mut cmd,250000000)
+    let result: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    if result is .Some(out) { parse_nvidia(mut h,out.stdout) }
+}
+
+fn nvidia_bytes(field: str) -> Option<u64> {
+    let mib: Option<u64> = try std.num.parse_u64(field.trim())
+    if mib is .Some(n) && n <= std.u64.MAX/1048576 { return .Some(n*1048576) }
+    .None
+}
+
+fn parse_nvidia(mut h: Hardware,data: str) {
+    let fields = data.trim().split(",")
+    if fields.len() != 3 { return }
+    let busy: Option<u64> = try std.num.parse_u64(fields[0].trim())
+    if busy is .Some(p) && p <= 100 { h.gpu_busy_percent = .Some(p) }
+    if h.vram_used_bytes.is_none() { h.vram_used_bytes = nvidia_bytes(fields[1]) }
+    if h.vram_total_bytes.is_none() { h.vram_total_bytes = nvidia_bytes(fields[2]) }
+}
+
 @derive(std.Json)
 struct GpuClient {
     id: u64, pid: u64, name: str, resident_bytes: Option<u64>, allocated_bytes: Option<u64>,
