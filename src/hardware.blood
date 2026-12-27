@@ -61,6 +61,8 @@ fn discover() -> Sources needs { std.sys.Fs } {
 
 @derive(std.Json)
 struct Hardware {
+    gpu_mw: Option<u64> = .None,
+    gpu_shared_bytes: Option<u64> = .None,
     gpu_clients: Vec<GpuClient> = [],
     gpu_model: str = "", gpu_driver: str = "", gpu_busy_percent: Option<u64> = .None,
     vram_used_bytes: Option<u64> = .None, vram_total_bytes: Option<u64> = .None,
@@ -104,6 +106,8 @@ fn hardware(src: Sources,ids: Vec<u64>,tasks: Vec<Task>) -> Hardware needs { std
 fn gpu(h: Hardware) -> str {
     if h.gpu_model.is_empty() { return "No GPU detected" }
     let text = "${h.gpu_model}  /  ${h.gpu_driver}"
+    if h.gpu_mw is .Some(m) { text.push("   ${m} mW") }
+    if h.gpu_shared_bytes is .Some(n) { text.push("   Shared ${size(n)}") }
     if h.vram_used_bytes is .Some(a) && h.vram_total_bytes is .Some(b) { text.push("   VRAM ${size(a)} / ${size(b)}") }
     text
 }

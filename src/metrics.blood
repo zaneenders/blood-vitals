@@ -69,10 +69,22 @@ fn parse_task(pid: u64, raw: str) -> Option<Task> {
 @derive(Copy)
 struct Core { id: u64 = 0, total: u64, idle: u64 }
 
+@derive(Copy)
+struct Memory {
+    total: u64 = 0, available: u64 = 0, cached: u64 = 0, swap: u64 = 0,
+}
+
+fn linux_memory(raw: str) -> Memory {
+    Memory { total: field(raw,"MemTotal:"), available: field(raw,"MemAvailable:"),
+        cached: field(raw,"Cached:"), swap: delta(field(raw,"SwapFree:"),field(raw,"SwapTotal:")) }
+}
+
 struct Sample {
+    energy: Energy = Energy {},
+    task_ns: bool = false,
     ane: Ane = Ane {},
     ns: u64, cores: Vec<Core> = [], tasks: Vec<Task> = [],
-    mem: str = "", rx: u64 = 0, tx: u64 = 0, rd: u64 = 0, wr: u64 = 0,
+    mem: Memory = Memory {}, rx: u64 = 0, tx: u64 = 0, rd: u64 = 0, wr: u64 = 0,
 }
 
 // The aggregate is first. The remaining rows may have gaps in their CPU IDs.
@@ -91,7 +103,7 @@ fn parse_cores(raw: str) -> Vec<Core> {
 }
 
 fn sample(src: Sources) -> Sample needs { std.sys.Fs, std.sys.Clock } {
-    let s = Sample { ns: std.sys.Clock.now(), ane: ane_sample(src.ane), mem: read("/proc/meminfo") }
+    let s = Sample { ns: std.sys.Clock.now(), ane: ane_sample(src.ane), mem: linux_memory(read("/proc/meminfo")) }
     s.cores = parse_cores(read("/proc/stat"))
     for line in read("/proc/net/dev").lines() {
         let w = words(line)
@@ -138,8 +150,8 @@ fn measure(a: Sample,b: Sample) -> Report {
     let ms = delta(a.ns,b.ns)/1000000
     let r = Report {
         ane: ane_delta(a.ane,b.ane,delta(a.ns,b.ns)),
-        total_kib: field(b.mem,"MemTotal:"), available_kib: field(b.mem,"MemAvailable:"),
-        cached_kib: field(b.mem,"Cached:"), swap_used_kib: delta(field(b.mem,"SwapFree:"),field(b.mem,"SwapTotal:")),
+        total_kib: b.mem.total, available_kib: b.mem.available,
+        cached_kib: b.mem.cached, swap_used_kib: b.mem.swap,
         rx_bps: rate(a.rx,b.rx,ms), tx_bps: rate(a.tx,b.tx,ms),
         read_bps: rate(a.rd,b.rd,ms), write_bps: rate(a.wr,b.wr,ms),
     }
@@ -166,7 +178,11 @@ fn measure(a: Sample,b: Sample) -> Report {
     for task in b.tasks {
         let t = task.clone()
         if old.lookup(t.pid) is .Some(i) && a.tasks[i].start == t.start {
-            t.cpu_tenths = delta(a.tasks[i].ticks,t.ticks)*1000*r.cores_tenths.len()/ticks
+            let used = delta(a.tasks[i].ticks,t.ticks)
+            if b.task_ns {
+                let elapsed = delta(a.ns,b.ns)
+                if elapsed > 0 && a.tasks[i].threads > 0 && t.threads > 0 { t.cpu_tenths = used*1000/elapsed }
+            } else { t.cpu_tenths = used*1000*r.cores_tenths.len()/ticks }
         }
         r.tasks.push(move t)
     }

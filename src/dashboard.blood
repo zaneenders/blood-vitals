@@ -32,7 +32,7 @@ fn reading(s: State,i: u64,slot: u64) -> Option<u64> {
 // Each column shows the peak of its time bucket. Expand short windows across wide screens.
 fn chart(mut g: terminal.Grid,s: State,i: u64,x: u64,y: u64,w: u64,h: u64) {
     let bins = Vec.filled<Option<u64>>(w,.None)
-    let peak: u64 = if i < 2 || i == 4 || i == 6 { 1000 } else { 1 }
+    let peak: u64 = if i < 2 || i == 4 || (i == 6 && s.report.ane.power_mw.is_none()) { 1000 } else { 1 }
     let n = std.num.min(s.span,s.count)
     for k in 0..n {
         let .Some(v) = reading(s,i,(s.count-1-k)%300) else { continue }
@@ -167,7 +167,7 @@ fn scroll_tasks(mut s: State,page: u64,up: bool,now: u64) -> bool {
     scroll_frame(mut s,page,now)
 }
 
-fn mouse_at(mut s: State,w: u64,h: u64,x: u64,y: u64,kind: u8,button: u8,now: u64) -> bool needs { std.sys.Fs, std.sys.Process, Priority } {
+fn mouse_at(mut s: State,w: u64,h: u64,x: u64,y: u64,kind: u8,button: u8,now: u64) -> bool needs { std.sys.Process, Priority, Metrics } {
     if kind == terminal.MOUSE_PRESS || kind == terminal.MOUSE_LEAVE { s.wheel = Wheel {} }
     if kind == terminal.MOUSE_LEAVE {
         let redraw = s.hover != .Blank
@@ -305,7 +305,7 @@ fn paint(mut g: terminal.Grid,s: State) {
             if i == 5 {
                 put(mut g,x+1,2,width-2,"6  ANE",tint(6),PANEL)
                 put(mut g,x+1,3,width-2,ane_usage(s.report.ane),TEXT,PANEL)
-                if s.report.ane.busy_tenths.is_some() { chart(mut g,s,6,x+1,4,width-2,top-5) }
+                if s.report.ane.busy_tenths.is_some() || s.report.ane.power_mw.is_some() { chart(mut g,s,6,x+1,4,width-2,top-5) }
                 continue
             }
             if i == 4 { gpu_card(mut g,s,x+1,width-2,top-1); continue }

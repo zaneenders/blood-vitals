@@ -2,7 +2,52 @@ Package {
     name: "vitals"
     version: "0.1.0"
     entry: "vitals.main"
-    ffi: Ffi { symbols: ["setpriority"] }
+    ffi: Ffi {
+        symbols: [
+            "setpriority",
+            "sysctl",
+            "sysctlbyname",
+            "proc_pidinfo",
+            "mach_timebase_info",
+            "mach_host_self",
+            "task_self_trap",
+            "mach_port_deallocate",
+            "host_processor_info",
+            "mach_vm_read_overwrite",
+            "mach_vm_deallocate",
+            "host_statistics64",
+            "getpagesize",
+            "getloadavg",
+            "IOServiceMatching",
+            "IOServiceNameMatching",
+            "IOServiceGetMatchingServices",
+            "IOIteratorNext",
+            "IORegistryEntryCreateCFProperty",
+            "IOObjectRelease",
+            "CFStringCreateWithCString",
+            "CFDictionaryGetValue",
+            "CFNumberGetValue",
+            "CFRelease",
+            "CFGetTypeID",
+            "CFNumberGetTypeID",
+            "CFDictionaryGetTypeID",
+            "IOPSCopyPowerSourcesInfo",
+            "IOPSCopyPowerSourcesList",
+            "IOPSGetPowerSourceDescription",
+            "CFArrayGetCount",
+            "CFArrayGetValueAtIndex",
+            "CFEqual",
+            "IORegistryEntryGetRegistryEntryID",
+            "CFDataCreate",
+            "CFPropertyListCreateWithData",
+            "CFStringGetCString",
+            "IOReportCreateSubscription",
+            "IOReportCreateSamples",
+            "IOReportChannelGetChannelID",
+            "IOReportSimpleGetIntegerValue",
+        ]
+        macos: Link { libs: ["IOReport"], frameworks: ["IOKit","CoreFoundation"] }
+    }
     deps: [Dep { name: "tui", source: .Blood, caps: [.Env], allow_ffi: true }]
     grants: [Grant { via: ["tui", "terminal"], caps: [.Env], allow_ffi: true }]
 }

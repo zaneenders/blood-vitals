@@ -73,6 +73,7 @@ fn record(mut s: State) {
     let v = values(s.report)
     let point: [Option<u64>; 8] = [.Some(v[0]),.Some(v[1]),.Some(v[2]),.Some(v[3]),
         .None,s.report.hardware.system_mw,s.report.ane.busy_tenths,gpu_resident(s.report.hardware)]
+    if point[6].is_none() { point[6] = s.report.ane.power_mw }
     if s.report.hardware.gpu_busy_percent is .Some(p) { point[4] = .Some(p*10) }
     let trace: Vec<Point> = []
     for t in s.report.tasks {
@@ -129,11 +130,11 @@ fn request(t: Task,c: u32) -> Option<Request> {
     }
 }
 
-fn perform(req: Request) -> str needs { std.sys.Fs, std.sys.Process, Priority } {
+fn perform(req: Request) -> str needs { std.sys.Process, Priority, Metrics } {
     let t = req.task
     let pid = t.pid
     if pid <= 1 || pid == std.os.current_pid() { return "Protected PID" }
-    let .Some(now) = parse_task(pid,read("/proc/$pid/stat")) else { return "Process unavailable" }
+    let .Some(now) = Metrics.inspect(pid) else { return "Process unavailable" }
     if now.start != t.start || now.name != t.name { return "Process changed, cancelled" }
     if req.nice is .Some(n) {
         if now.nice != t.nice { return "Priority changed, cancelled" }
@@ -146,7 +147,7 @@ fn perform(req: Request) -> str needs { std.sys.Fs, std.sys.Process, Priority } 
     }
 }
 
-fn key(mut s: State,c: u32) -> bool needs { std.sys.Fs, std.sys.Process, Priority } {
+fn key(mut s: State,c: u32) -> bool needs { std.sys.Process, Priority, Metrics } {
     s.hover = .Blank
     if s.help {
         if c == '?' || c == terminal.KEY_F1 || c == terminal.KEY_ESCAPE || c == 'q' { s.help = false }

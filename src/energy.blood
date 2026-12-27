@@ -1,0 +1,120 @@
+namespace vitals
+
+// AppleCLPC scalar energy reports, in nJ. The IDs are firmware-specific.
+// Source for the macOS 27 driver keys: https://github.com/vladkens/macmon/blob/main/src/clpc.rs
+@derive(Copy)
+struct Rails { gpu: u64 = 0, ane: u64 = 0 }
+
+fn rail_ids(bundle: str) -> Rails {
+    if bundle == "com.apple.driver.AppleT6000CLPCv3" { return Rails { gpu: 0x19_4519_bf1e, ane: 0x18_9aaa_17f8 } }
+    if bundle == "com.apple.driver.AppleT6002CLPC" { return Rails { gpu: 0x19_9e2c_3e8b, ane: 0x18_14d5_a574 } }
+    if bundle == "com.apple.driver.AppleT6020CLPC" { return Rails { gpu: 0x19_8f34_cc7a, ane: 0x18_7415_fb0f } }
+    if bundle == "com.apple.driver.AppleT6022CLPC" { return Rails { gpu: 0x19_9062_4499, ane: 0x18_3c09_7307 } }
+    if bundle == "com.apple.driver.AppleT6030CLPC" { return Rails { gpu: 0x19_472d_6c9c, ane: 0x18_b899_0c38 } }
+    if bundle == "com.apple.driver.AppleT6031CLPC" { return Rails { gpu: 0x19_1085_f98b, ane: 0x18_313a_3be1 } }
+    if bundle == "com.apple.driver.AppleT6032CLPC" { return Rails { gpu: 0x19_85e8_0513, ane: 0x18_63dc_8e25 } }
+    if bundle == "com.apple.driver.AppleT6041CLPC" { return Rails { gpu: 0x19_22e4_cf59, ane: 0x18_7849_fb5c } }
+    if bundle == "com.apple.driver.AppleT6050CLPC" { return Rails { gpu: 0x19_27cd_4ce5, ane: 0x18_8c0f_1c59 } }
+    if bundle == "com.apple.driver.AppleT6050dCLPC" { return Rails { gpu: 0x19_edec_a11a, ane: 0x18_188b_d883 } }
+    if bundle == "com.apple.driver.AppleT8103CLPCv3" { return Rails { gpu: 0x19_21be_cf42, ane: 0x18_0667_fb81 } }
+    if bundle == "com.apple.driver.AppleT8112CLPC" { return Rails { gpu: 0x19_638d_9d52, ane: 0x18_ea08_9c36 } }
+    if bundle == "com.apple.driver.AppleT8122CLPC" { return Rails { gpu: 0x19_ce2d_d9dc, ane: 0x18_960a_fe2f } }
+    if bundle == "com.apple.driver.AppleT8132CLPC" { return Rails { gpu: 0x19_3b3e_3b79, ane: 0x18_1ff4_a9ec } }
+    if bundle == "com.apple.driver.AppleT8140CLPC" { return Rails { gpu: 0x19_ef70_589c, ane: 0x18_569d_941b } }
+    if bundle == "com.apple.driver.AppleT8142CLPC" { return Rails { gpu: 0x19_6a01_0933, ane: 0x18_bc5e_fdf0 } }
+    if bundle == "com.apple.driver.AppleT8152CLPC" { return Rails { gpu: 0x19_1178_4654, ane: 0x18_9380_c6bb } }
+    Rails {}
+}
+
+@derive(Copy)
+struct EnergyFeed { sub: u64 = 0, selected: u64 = 0, ids: Rails = Rails {} }
+
+fn close_feed(feed: EnergyFeed) needs { Apple } {
+    if feed.sub != 0 { Apple.release(feed.sub) }
+    if feed.selected != 0 { Apple.release(feed.selected) }
+}
+
+// IOReportTypes.h: one simple integer, power category, joules scaled by 10^-9.
+fn descriptor(driver: u64,id: u64,name: str) -> str {
+    let kind: u64 = 1 | (2<<16) | (1<<32)
+    let unit: u64 = (3<<56) | (118<<32)
+    let xml = "<dict><key>DriverID</key><integer>$driver</integer>"
+    xml.push("<key>DriverName</key><string>AppleCLPC</string>")
+    xml.push("<key>IOReportGroupName</key><string>CLPC</string>")
+    xml.push("<key>IOReportSubGroupName</key><string>Energy Counters</string>")
+    xml.push("<key>IOReportChannelInfo</key><dict><key>IOReportChannelUnit</key><integer>$unit</integer></dict>")
+    xml.push("<key>LegendChannel</key><array><integer>$id</integer><integer>$kind</integer><string>$name</string></array></dict>")
+    xml
+}
+
+fn open_feed() -> EnergyFeed needs { Apple, Darwin } {
+    if !ctext(named(c"kern.osproductversion").view_of()).starts_with("27.") { return EnergyFeed {} }
+    let iter = devices(Apple.matching(c"AppleCLPC"))
+    if iter == 0 { return EnergyFeed {} }
+    let obj = Apple.next(iter)
+    let _ = Apple.close(iter)
+    if obj == 0 { return EnergyFeed {} }
+    let driver = 0u64
+    let ok = Apple.entry_id(obj,mut driver) == 0
+    let key = Apple.string(0,c"CFBundleIdentifier",0x08000100)
+    let bundle = if key == 0 { 0u64 } else { Apple.property(obj,key,0,0) }
+    let _ = Apple.close(obj)
+    if key != 0 { Apple.release(key) }
+    if bundle == 0 { return EnergyFeed {} }
+    let buf = [0u8; 128]
+    let valid = Apple.cstring(bundle,mut buf,0x08000100)
+    Apple.release(bundle)
+    if !ok || valid == 0 { return EnergyFeed {} }
+    let ids = rail_ids(ctext(buf))
+    if ids.gpu == 0 { return EnergyFeed {} }
+    let xml = "<plist version=\"1.0\"><dict><key>IOReportChannels</key><array>"
+    xml.push(descriptor(driver,ids.gpu,"GPU Energy"))
+    xml.push(descriptor(driver,ids.ane,"ANE"))
+    xml.push("</array></dict></plist>")
+    let bytes: [u8] = xml
+    let data = Apple.data(0,bytes)
+    if data == 0 { return EnergyFeed {} }
+    let channels = Apple.plist(0,data,1,0,0)
+    Apple.release(data)
+    if channels == 0 { return EnergyFeed {} }
+    let selected = 0u64
+    let sub = Apple.subscribe(0,channels,mut selected,0,0)
+    Apple.release(channels)
+    EnergyFeed { sub, selected, ids }
+}
+
+@derive(Copy)
+struct Energy { gpu: Option<u64> = .None, ane: Option<u64> = .None }
+
+fn energy_read(feed: EnergyFeed) -> Energy needs { Apple } {
+    let e = Energy {}
+    if feed.sub == 0 || feed.selected == 0 { return e }
+    let sample = Apple.samples(feed.sub,feed.selected,0)
+    if sample == 0 { return e }
+    defer Apple.release(sample)
+    let list = lookup_cf(sample,c"IOReportChannels")
+    if list == 0 { return e }
+    for i in 0..Apple.count(list).to_u64() {
+        let item = Apple.item(list,i.to_i64())
+        let id = Apple.channel_id(item)
+        let n = Apple.integer(item,0)
+        if n < 0 { continue }
+        if id == feed.ids.gpu { e.gpu = .Some(n.to_u64()) }
+        if id == feed.ids.ane { e.ane = .Some(n.to_u64()) }
+    }
+    e
+}
+
+service EnergyCounters { fn read() -> Energy; }
+
+layer AppleEnergy: EnergyCounters needs { Apple, Darwin } {
+    let feed: EnergyFeed = open_feed()
+    defer close_feed(feed)
+    fn read() -> Energy { energy_read(feed) }
+}
+
+fn milliwatts(a: Option<u64>,b: Option<u64>,ns: u64) -> Option<u64> {
+    if ns == 0 { return .None }
+    if a is .Some(x) && b is .Some(y) && y >= x { return .Some((y-x)*1000/ns) }
+    .None
+}

@@ -1,0 +1,140 @@
+namespace vitals
+
+// IOServiceGetMatchingServices consumes the matching dictionary. The caller
+// releases the iterator and each entry returned by IOIteratorNext.
+fn devices(query: u64) -> u32 needs { Apple } {
+    let iter = 0u32
+    if query == 0 || Apple.services(0,query,mut iter) != 0 { return 0 }
+    iter
+}
+
+fn present(query: u64) -> bool needs { Apple } {
+    let iter = devices(query)
+    if iter == 0 { return false }
+    let obj = Apple.next(iter)
+    let _ = Apple.close(iter)
+    if obj == 0 { return false }
+    let _ = Apple.close(obj)
+    true
+}
+
+fn apple_sources() -> Sources needs { Darwin, Apple } {
+    let src = Sources {}
+    if present(Apple.by_name(c"ane")) { src.ane = "ane" }
+    if present(Apple.matching(c"IOAccelerator")) {
+        src.model = ctext(named(c"machdep.cpu.brand_string").view_of())
+        if !src.model.starts_with("Apple") { src.model = "GPU" }
+        src.driver = "IOKit"
+    }
+    src
+}
+
+fn registry(obj: u32,key: std.ffi.CStr) -> u64 needs { Apple } {
+    let k = Apple.string(0,key,0x08000100)
+    if k == 0 { return 0 }
+    let d = Apple.property(obj,k,0,0)
+    Apple.release(k)
+    if d != 0 && Apple.type_id(d) != Apple.dict_id() {
+        Apple.release(d)
+        return 0
+    }
+    d
+}
+
+// Borrowed value, valid while the owning dictionary is alive.
+fn lookup_cf(d: u64,key: std.ffi.CStr) -> u64 needs { Apple } {
+    let k = Apple.string(0,key,0x08000100)
+    if k == 0 { return 0 }
+    let n = Apple.get(d,k)
+    Apple.release(k)
+    n
+}
+
+fn cf_number(d: u64,key: std.ffi.CStr) -> Option<u64> needs { Apple } {
+    let n = lookup_cf(d,key)
+    if n == 0 || Apple.type_id(n) != Apple.number_id() { return .None }
+    let out = [0i64]
+    if Apple.number(n,4,mut out) == 0 || out[0] < 0 { return .None }
+    .Some(out[0].to_u64())
+}
+
+fn apple_disks(mut s: Sample) needs { Apple } {
+    let iter = devices(Apple.matching(c"IOBlockStorageDriver"))
+    if iter == 0 { return }
+    while true {
+        let obj = Apple.next(iter)
+        if obj == 0 { break }
+        let d = registry(obj,c"Statistics")
+        let _ = Apple.close(obj)
+        if d == 0 { continue }
+        s.rd += cf_number(d,c"Bytes (Read)") ?? 0
+        s.wr += cf_number(d,c"Bytes (Write)") ?? 0
+        Apple.release(d)
+    }
+    let _ = Apple.close(iter)
+}
+
+fn apple_gpu(mut h: Hardware) needs { Apple } {
+    let iter = devices(Apple.matching(c"IOAccelerator"))
+    if iter == 0 { return }
+    let obj = Apple.next(iter)
+    let _ = Apple.close(iter)
+    if obj == 0 { return }
+    let d = registry(obj,c"PerformanceStatistics")
+    let _ = Apple.close(obj)
+    if d == 0 { return }
+    if cf_number(d,c"Device Utilization %") is .Some(p) && p <= 100 { h.gpu_busy_percent = .Some(p) }
+    h.gpu_shared_bytes = cf_number(d,c"In use system memory")
+    Apple.release(d)
+}
+
+fn apple_battery(mut h: Hardware) needs { Apple } {
+    let iter = devices(Apple.matching(c"AppleSmartBattery"))
+    if iter != 0 {
+        let obj = Apple.next(iter)
+        let _ = Apple.close(iter)
+        if obj != 0 {
+            let d = registry(obj,c"PowerTelemetryData")
+            let _ = Apple.close(obj)
+            if d != 0 {
+                h.system_mw = cf_number(d,c"SystemLoad")
+                Apple.release(d)
+            }
+        }
+    }
+    let info = Apple.power_info()
+    if info == 0 { return }
+    defer Apple.release(info)
+    let list = Apple.power_list(info)
+    if list == 0 { return }
+    defer Apple.release(list)
+    if Apple.count(list) < 1 { return }
+    let d = Apple.description(info,Apple.item(list,0))
+    if d == 0 { return }
+    let .Some(n) = cf_number(d,c"Current Capacity") else { return }
+    let .Some(maximum) = cf_number(d,c"Max Capacity") else { return }
+    if maximum > 0 && n <= maximum { h.battery_percent = .Some(n*100/maximum) }
+    let state = lookup_cf(d,c"Power Source State")
+    let ac = Apple.string(0,c"AC Power",0x08000100)
+    if ac == 0 { return }
+    if state != 0 { h.battery_state = if Apple.equal(state,ac) != 0 { "AC" } else { "DC" } }
+    Apple.release(ac)
+}
+
+fn load_text(v: f64) -> str {
+    let n = (v*100.0+0.5).to_u64()
+    "${n/100}.${n/10%10}${n%10}"
+}
+
+fn apple_hardware(src: Sources) -> Hardware needs { Apple, Darwin, std.sys.Clock } {
+    let h = Hardware { gpu_model: src.model.clone(), gpu_driver: src.driver.clone() }
+    apple_gpu(mut h)
+    apple_battery(mut h)
+    let boot = word64(named(c"kern.boottime").view_of(),0)
+    if boot > 0 { h.uptime_s = delta(boot,std.sys.Clock.wall().ns.to_u64()/1000000000) }
+    let load = [0.0f64,0.0,0.0]
+    if Darwin.load(mut load,3) == 3 {
+        h.load = "${load_text(load[0])}  ${load_text(load[1])}  ${load_text(load[2])}"
+    }
+    h
+}

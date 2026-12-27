@@ -1,0 +1,32 @@
+namespace vitals
+
+service Metrics {
+    fn system() -> str;
+    fn sources() -> Sources;
+    fn sample(src: Sources) -> Sample;
+    fn hardware(src: Sources,ids: Vec<u64>,tasks: Vec<Task>) -> Hardware;
+    fn inspect(pid: u64) -> Option<Task>;
+}
+
+layer LinuxMetrics: Metrics needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    fn system() -> str { distro() }
+    fn sources() -> Sources { discover() }
+    fn sample(src: Sources) -> Sample { vitals.sample(src) }
+    fn hardware(src: Sources,ids: Vec<u64>,tasks: Vec<Task>) -> Hardware { vitals.hardware(src,ids,tasks) }
+    fn inspect(pid: u64) -> Option<Task> { parse_task(pid,read("/proc/$pid/stat")) }
+}
+
+layer DarwinMetrics: Metrics needs { Darwin, Apple, EnergyCounters, std.sys.Clock } {
+    fn system() -> str { "macOS" }
+    fn sources() -> Sources { apple_sources() }
+    fn sample(src: Sources) -> Sample {
+        let s = darwin_sample(src)
+        s.energy = EnergyCounters.read()
+        s
+    }
+    fn hardware(src: Sources,ids: Vec<u64>,tasks: Vec<Task>) -> Hardware { apple_hardware(src) }
+    fn inspect(pid: u64) -> Option<Task> {
+        let buf = kernel([1,14,1,pid.to_i32()],648)
+        darwin_task(buf.view_of())
+    }
+}

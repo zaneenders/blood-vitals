@@ -55,7 +55,7 @@ test "NVIDIA distinguishes idle from missing counters and converts MiB to bytes"
 }
 
 test "confirmation requires a displayed prompt and cancels on queued input" {
-    provide { std.sys.Host, Priority } {
+    provide { std.sys.Host, Priority, LinuxMetrics } {
         let s = State { report: report() }
         s.report.tasks[1].pid = 1
         record(mut s)
@@ -73,11 +73,11 @@ test "confirmation requires a displayed prompt and cancels on queued input" {
 }
 
 test "process actions require visible confirmation and protect PID 1" {
-    provide { std.sys.Host, Priority } {
+    provide { std.sys.Host, Priority, LinuxMetrics } {
         let s = State { report: report() }
         s.report.tasks[1].pid = 1
         record(mut s)
-        let signals: [i32; 6] = [15,9,19,18,0,0]
+        let signals: [i32; 6] = [15,std.sys.SIGKILL,std.os.SIGSTOP,std.os.SIGCONT,0,0]
         let labels = action_labels()
         for i in 0..labels.len() {
             let c = labels[i].byte(0).to_u32()
@@ -101,7 +101,7 @@ test "process actions require visible confirmation and protect PID 1" {
 }
 
 test "mouse selection, inspection, action guard, sort and charts" {
-    provide { std.sys.Host, Priority } {
+    provide { std.sys.Host, Priority, LinuxMetrics } {
         let s = State { report: report() }
         record(mut s)
         let click = terminal.MOUSE_PRESS
@@ -128,12 +128,12 @@ test "mouse selection, inspection, action guard, sort and charts" {
     }
 }
 
-fn mouse(mut s: State,w: u64,h: u64,x: u64,y: u64,kind: u8,button: u8) -> bool needs { std.sys.Fs, std.sys.Process, Priority } {
+fn mouse(mut s: State,w: u64,h: u64,x: u64,y: u64,kind: u8,button: u8) -> bool needs { std.sys.Process, Priority, Metrics } {
     mouse_at(mut s,w,h,x,y,kind,button,s.wheel.last+100000000)
 }
 
 test "rapid wheel bursts accelerate, drain in frames and stop on reversal or click" {
-    provide { std.sys.Host, Priority } {
+    provide { std.sys.Host, Priority, LinuxMetrics } {
         let s = State { report: report() }
         for i in 0..80 { s.report.tasks.push(fixture(30+i,1,0)) }
         record(mut s)
@@ -155,7 +155,7 @@ test "rapid wheel bursts accelerate, drain in frames and stop on reversal or cli
 }
 
 test "wheel follows rows and clicks preserve the scrolled viewport" {
-    provide { std.sys.Host, Priority } {
+    provide { std.sys.Host, Priority, LinuxMetrics } {
         let s = State { report: report() }
         for i in 0..10 { s.report.tasks.push(fixture(30+i,1,0)) }
         record(mut s)
@@ -172,7 +172,7 @@ test "wheel follows rows and clicks preserve the scrolled viewport" {
 }
 
 test "scroll direction persists across widths and leaves keys alone" {
-    provide { std.sys.Host, Priority } {
+    provide { std.sys.Host, Priority, LinuxMetrics } {
         let s = State { report: report() }
         record(mut s)
         assert s.reverse_scroll
@@ -188,7 +188,7 @@ test "scroll direction persists across widths and leaves keys alone" {
 }
 
 test "compact charts stay visible while scrolling and resizing" {
-    provide { std.sys.Host, Priority } {
+    provide { std.sys.Host, Priority, LinuxMetrics } {
         let s = State { report: report() }
         for i in 0..50 { s.report.tasks.push(fixture(30+i,1,0)) }
         record(mut s)
@@ -253,7 +253,7 @@ test "rates respect actual time and counter resets" {
     assert rate(123,623,250) == 2000
     assert rate(623,0,250) == 0
     let a = Sample { ns: 0, cores: [Core { total: 100, idle: 20 }] }
-    let b = Sample { ns: 1000000000, cores: [Core { total: 200, idle: 95 }], mem: "MemTotal: 100 kB\nMemAvailable: 20 kB\n" }
+    let b = Sample { ns: 1000000000, cores: [Core { total: 200, idle: 95 }], mem: linux_memory("MemTotal: 100 kB\nMemAvailable: 20 kB\n") }
     let r = measure(a,b)
     assert r.cpu_tenths == 250
     assert values(r)[1] == 800
@@ -302,7 +302,7 @@ test "history bounded and dashboard renders at minimum size" {
 }
 
 test "confirmation is bound to original task and cancellable" {
-    provide { std.sys.Host, Priority } {
+    provide { std.sys.Host, Priority, LinuxMetrics } {
         let s = State { report: report() }
         record(mut s)
         assert !key(mut s,'x')
@@ -345,7 +345,7 @@ test "gpu unavailable differs from zero and power is explicitly labeled" {
 }
 
 test "help fits the smallest dashboard and blocks actions and click-through" {
-    provide { std.sys.Host, Priority } {
+    provide { std.sys.Host, Priority, LinuxMetrics } {
         let s = State { report: report() }
         record(mut s)
         let g = terminal.new_grid(64,16)
@@ -372,7 +372,7 @@ test "help fits the smallest dashboard and blocks actions and click-through" {
 }
 
 test "hover highlights controls without selecting or requesting an action" {
-    provide { std.sys.Host, Priority } {
+    provide { std.sys.Host, Priority, LinuxMetrics } {
         let s = State { report: report() }
         record(mut s)
         let g = terminal.new_grid(64,16)
@@ -489,4 +489,78 @@ test "Aurora memory counts visible DRM clients once and keeps power separate" {
     assert row_text(small,6).contains("desktop")
     add_client(mut hw.gpu_clients,15,"unknown","drm-driver: aurora\ndrm-client-id: 10\n")
     assert gpu_resident(hw).is_none()
+}
+
+test "Darwin kinfo preserves PID identity and negative nice" {
+    let b = [0u8; 648]
+    b[0] = 9
+    b[8] = 42
+    b[36] = 4
+    b[40] = 23
+    b[242] = 251
+    b[243] = 97
+    b[560] = 1
+    assert darwin_task(b[0..647]).is_none()
+    assert darwin_task(b) is .Some(t) && t.pid == 23 && t.parent == 1 && t.name == "a" &&
+        t.state == "T" && t.nice == -5 && t.start == 9000042
+}
+
+test "Darwin process CPU uses elapsed time and skips hidden samples" {
+    let t = fixture(3,1,0)
+    let a = Sample { ns: 0, task_ns: true, tasks: [t.clone()] }
+    t.ticks += 750000000
+    let b = Sample { ns: 500000000, task_ns: true, tasks: [t.clone()] }
+    assert measure(a,b).tasks[0].cpu_tenths == 1500
+    a.tasks[0].threads = 0
+    assert measure(a,b).tasks[0].cpu_tenths == 0
+}
+
+test "Darwin network skips loopback and truncated records" {
+    let b = [0u8; 228]
+    b[0] = 112
+    b[3] = 18
+    b[8] = 8
+    b[96] = 1
+    b[112] = 112
+    b[115] = 18
+    b[208] = 5
+    b[212] = 1
+    b[216] = 8
+    b[224] = 112
+    let s = Sample { ns: 0 }
+    darwin_network(mut s,b)
+    assert s.rx == 4294967301 && s.tx == 8
+}
+
+test "Apple power keeps idle, reset, missing and busy distinct" {
+    assert milliwatts(.Some(0),.Some(250000000),500000000) == .Some(500)
+    assert milliwatts(.Some(7),.Some(7),1000) == .Some(0)
+    assert milliwatts(.Some(9),.Some(7),1000).is_none()
+    assert milliwatts(.None,.Some(7),1000).is_none()
+    assert milliwatts(.Some(0),.Some(7),0).is_none()
+    assert rail_ids("unknown").ane == 0
+    assert ane_usage(Ane { detected: true, power_mw: .Some(25) }) == "25 mW"
+}
+
+fn current_task_matches(pid: u64) -> bool needs { Metrics } {
+    let s = Metrics.sample(Metrics.sources())
+    if !complete(s) { return false }
+    for t in s.tasks {
+        if t.pid != pid { continue }
+        let .Some(now) = Metrics.inspect(pid) else { return false }
+        return now.name == t.name && now.start == t.start && now.nice == t.nice
+    }
+    false
+}
+
+test "native sampler can recheck its own process identity" {
+    provide { std.sys.Host } {
+        let pid = std.os.current_pid().to_u64()
+        let matches = if std.os.target() is .MacOs {
+            provide { Darwin, Apple, AppleEnergy, DarwinMetrics } { current_task_matches(pid) }
+        } else {
+            provide { LinuxMetrics } { current_task_matches(pid) }
+        }
+        assert matches
+    }
 }

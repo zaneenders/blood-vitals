@@ -1,21 +1,23 @@
 # Blood Vitals
 
-Blood Vitals is a Linux system monitor and process manager written in [Blood](https://github.com/anomalyco/blood). Watch CPU, memory, disk and network activity, then follow a process as it moves through the rankings. You can also capture a snapshot as text or JSON.
+Blood Vitals is a system monitor and process manager for Linux and macOS written in [Blood](https://github.com/anomalyco/blood). Watch CPU, memory, disk and network activity, then follow a process as it moves through the rankings. You can also capture a snapshot as text or JSON.
 
 ![Blood Vitals dashboard showing resource history, processes ranked by CPU usage and activity across eight cores](docs/vitals.png)
 
-> [!CAUTION]
-> ⚠️ Vitals has only been tested on **Arch Linux ARM with Aurora Linux on an Apple M1**.
+Tested on macOS 27.2.1 on Apple M5 and Arch Linux ARM with Aurora Linux on Apple M1.
 
 ## Quick start
 
 Install [Blood](https://github.com/anomalyco/blood#get-started) and Clang. With both on your `PATH`, run the dashboard from the repository root.
 
 ```sh
+blood pkg fetch
 blood run
 ```
 
-Vitals needs readable Linux `/proc` data and a terminal at least 32 columns wide by 16 rows tall. GPU, Apple Neural Engine (ANE) and whole-system power readings depend on your hardware and drivers.
+The dashboard needs a terminal at least 32 columns wide by 16 rows tall. Linux needs readable `/proc` data. On macOS, Vitals calls system APIs directly from Blood and runs without sudo or external monitoring tools.
+
+GPU, Apple Neural Engine (ANE) and whole-system power readings depend on hardware and drivers. On supported Apple Silicon Macs with macOS 27, the ANE chart shows power in milliwatts. See the [dashboard guide](GUIDE.md#apple-neural-engine) for details.
 
 ## Find a busy process
 

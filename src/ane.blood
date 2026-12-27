@@ -2,6 +2,7 @@ namespace vitals
 
 @derive(std.Json)
 struct Ane {
+    power_mw: Option<u64> = .None,
     detected: bool = false,
     busy_ns: Option<u64> = .None, jobs: Option<u64> = .None,
     busy_tenths: Option<u64> = .None, jobs_per_sec_tenths: Option<u64> = .None,
@@ -35,6 +36,7 @@ fn ane_delta(a: Ane,b: Ane,ns: u64) -> Ane {
 
 fn ane_usage(a: Ane) -> str {
     if a.busy_tenths is .Some(v) { return pct(v) }
+    if a.power_mw is .Some(m) { return "$m mW" }
     "n/a"
 }
 
@@ -45,6 +47,8 @@ fn ane_detail(a: Ane) -> str {
     if a.jobs_per_sec_tenths is .Some(v) { text.push("${v/10}.${v%10} jobs/s   ") }
     if a.busy_ns is .Some(t) { text.push("${t/1000000} ms busy") }
     if a.wedged is .Some(w) && w { text.push("   WEDGED") }
+    if a.power_mw.is_some() { return "Neural Engine power" }
+    if text.is_empty() { return "Activity counters unavailable" }
     text
 }
 
@@ -53,7 +57,7 @@ fn ane_view(mut g: terminal.Grid,s: State,top: u64) {
     let w = g.cols-4
     block(mut g,1,2,w+2,top-3,PANEL)
     put(mut g,2,2,w,"Apple Neural Engine   ${ane_usage(a)}    0 overview",tint(6),PANEL)
-    if a.busy_tenths.is_some() { chart(mut g,s,6,2,3,w,top-6) }
+    if a.busy_tenths.is_some() || a.power_mw.is_some() { chart(mut g,s,6,2,3,w,top-6) }
     else if a.detected { put(mut g,2,3,w,"Busy time unavailable",DIM,PANEL) }
     put(mut g,2,top-2,w,ane_detail(a),TEXT,PANEL)
 }
