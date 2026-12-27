@@ -40,7 +40,7 @@ struct Wheel {
 
 struct State {
     wheel: Wheel = Wheel {},
-    reverse_compact_scroll: bool = true,
+    reverse_scroll: bool = true,
     help: bool = false, hover: Hit = .Blank,
     system: str = "Linux", first_core: u64 = 0,
     report: Report, order: Vec<u64> = [], sort: u64 = 0, cursor: u64 = 0,
@@ -170,8 +170,8 @@ fn key(mut s: State,c: u32) -> bool needs { std.sys.Fs, std.sys.Process, Priorit
     if c == '?' || c == terminal.KEY_F1 { s.help = true; return false }
     if c == 'q' { return true }
     if c == 'i' {
-        s.reverse_compact_scroll = !s.reverse_compact_scroll
-        s.status = if s.reverse_compact_scroll { "Compact scroll reversed" } else { "Compact scroll normal" }
+        s.reverse_scroll = !s.reverse_scroll
+        s.status = if s.reverse_scroll { "Scroll reversed" } else { "Scroll normal" }
     }
     if c == terminal.KEY_ESCAPE {
         if s.inspect { s.inspect = false }

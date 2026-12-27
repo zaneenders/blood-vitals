@@ -182,7 +182,7 @@ fn mouse_at(mut s: State,w: u64,h: u64,x: u64,y: u64,kind: u8,button: u8,now: u6
     }
     let top = task_top(s,w,h)
     if kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_DOWN {
-        let up = (kind == terminal.MOUSE_SCROLL_UP) != (w < 64 && s.reverse_compact_scroll)
+        let up = (kind == terminal.MOUSE_SCROLL_UP) != s.reverse_scroll
         if y < top && s.focus == 1 && !s.inspect {
             s.wheel = Wheel {}
             let _ = key(mut s,if up { terminal.KEY_LEFT } else { terminal.KEY_RIGHT })
@@ -202,7 +202,7 @@ fn mouse_at(mut s: State,w: u64,h: u64,x: u64,y: u64,kind: u8,button: u8,now: u6
     match target {
         .Blank => return false,
         .Help => s.help = true,
-        .Scroll => s.reverse_compact_scroll = !s.reverse_compact_scroll,
+        .Scroll => s.reverse_scroll = !s.reverse_scroll,
         .Live => s.paused = !s.paused,
         .Back => { if s.inspect { s.inspect = false } else { s.focus = 0 } },
         .Card { index } => s.focus = index+1,

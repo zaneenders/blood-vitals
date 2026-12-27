@@ -160,30 +160,30 @@ test "wheel follows rows and clicks preserve the scrolled viewport" {
         for i in 0..10 { s.report.tasks.push(fixture(30+i,1,0)) }
         record(mut s)
         for _ in 0..7 {
-            assert mouse(mut s,64,16,4,10,terminal.MOUSE_SCROLL_DOWN,0)
+            assert mouse(mut s,64,16,4,10,terminal.MOUSE_SCROLL_UP,0)
         }
         s.offset = task_offset(s,5)
         assert s.offset == 7
         assert mouse(mut s,64,16,4,11,terminal.MOUSE_PRESS,0)
         assert s.cursor == 8 && task_offset(s,5) == 7
-        assert mouse(mut s,64,16,4,11,terminal.MOUSE_SCROLL_UP,0)
+        assert mouse(mut s,64,16,4,11,terminal.MOUSE_SCROLL_DOWN,0)
         assert s.cursor == 7 && s.offset == 6
     }
 }
 
-test "compact scroll preference follows width and leaves keys alone" {
+test "scroll direction persists across widths and leaves keys alone" {
     provide { std.sys.Host, Priority } {
         let s = State { report: report() }
         record(mut s)
-        assert s.reverse_compact_scroll
+        assert s.reverse_scroll
         assert mouse(mut s,63,42,5,20,terminal.MOUSE_SCROLL_UP,0) && s.cursor == 1
-        assert mouse(mut s,64,42,5,20,terminal.MOUSE_SCROLL_UP,0) && s.cursor == 0
+        assert mouse(mut s,64,42,5,20,terminal.MOUSE_SCROLL_DOWN,0) && s.cursor == 0
         assert !key(mut s,'j') && s.cursor == 1
-        assert mouse(mut s,45,42,5,20,terminal.MOUSE_SCROLL_DOWN,0) && s.cursor == 0
-        assert !key(mut s,'i') && !s.reverse_compact_scroll
+        assert mouse(mut s,153,47,5,30,terminal.MOUSE_SCROLL_DOWN,0) && s.cursor == 0
+        assert !key(mut s,'i') && !s.reverse_scroll
         assert mouse(mut s,45,42,5,20,terminal.MOUSE_SCROLL_DOWN,0) && s.cursor == 1
         assert mouse(mut s,45,42,5,41,terminal.MOUSE_PRESS,0)
-        assert s.reverse_compact_scroll
+        assert s.reverse_scroll
     }
 }
 

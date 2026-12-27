@@ -3,7 +3,7 @@ namespace vitals
 fn tooltip(s: State,offset: u64) -> str {
     match s.hover {
         .Blank => "",
-        .Scroll => "Reverse compact scrolling",
+        .Scroll => "Toggle scroll direction",
         .Help => "Click or press ? / F1 for keyboard and mouse help",
         .Live => if s.paused { "Click or Space to resume sampling" } else { "Click or Space to pause sampling only" },
         .Back => {
@@ -62,7 +62,7 @@ fn footer(mut g: terminal.Grid,s: State,offset: u64) {
         else { "Click cards/rows   Wheel move   / find   q quit" }
     put(mut g,1,y,w-10,hint,if tip.is_empty() { DIM } else { TEXT },BASE)
     if w < 64 && s.status.is_empty() {
-        let scroll = if s.reverse_compact_scroll { "Scroll reversed" } else { "Scroll normal" }
+        let scroll = if s.reverse_scroll { "Scroll reversed" } else { "Scroll normal" }
         put(mut g,1,y,16,scroll,MINT,if s.hover == .Scroll { PANEL } else { PICK })
         if w >= 40 { put(mut g,18,y,11,if s.inspect || s.focus != 0 { "Tap chart" } else { "/ find" },DIM,BASE) }
         if w >= 45 { put(mut g,w-15,y,6,"q quit",DIM,BASE) }
@@ -92,7 +92,7 @@ fn help_panel(mut g: terminal.Grid) {
         "Change the chart time window",
         "Browse cores or scroll over the CPU chart",
         "Pause sampling or click LIVE / HOLD",
-        "Move selection or use the wheel",
+        "Move selection. Press i to reverse wheel",
         "First row / sort or click PID, CPU, RSS",
         "Filter by name or PID and keep the filter",
         "Inspect or click the selected row for actions",

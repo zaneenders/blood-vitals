@@ -13,7 +13,7 @@ vitals --json           full snapshot with processes and per-core CPU
 ↑↓ or j/k follow    Home unpin    s sort    / search    Esc back
 Enter inspect    x TERM    f KILL    t STOP    r CONT    [ nice-    ] nice+
 ? or F1 opens help. Hover over controls for hints in the footer.
-Click a row to select, click again to inspect. Wheel moves selection.
+Click a row to select, click again to inspect. Wheel moves selection. Press i to reverse scrolling.
 Press y to confirm process actions. Any other key cancels.
 "#
 
