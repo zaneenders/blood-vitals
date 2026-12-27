@@ -1,0 +1,84 @@
+namespace vitals
+
+@derive(std.Json)
+struct Volume {
+    mount: str, total_kib: u64, used_kib: u64, available_kib: u64, percent: u64,
+}
+
+// POSIX df -P puts the mount after the percentage. Keep spaces in paths intact.
+fn volumes(raw: str) -> Vec<Volume> {
+    let out: Vec<Volume> = []
+    for line in raw.lines() {
+        let pos: Option<u64> = try line.find("% ")
+        let .Some(end) = pos else { continue }
+        let fields = words(line[0..end].clone())
+        let n = fields.len()
+        if n < 5 { continue }
+        let source = fields[0]
+        if source == "tmpfs" || source == "devtmpfs" || source == "none" || source == "devfs" || source == "efivarfs" { continue }
+        let start = end+1
+        while start < line.len() && line.byte(start) == 32 { start += 1 }
+        if start == line.len() || line.byte(start) != 47 { continue }
+        let total = number(fields[n-4])
+        if total == 0 || total > std.u64.MAX/1024 { continue }
+        let used = number(fields[n-3])
+        let available = number(fields[n-2])
+        if used > std.u64.MAX/1024 || available > std.u64.MAX/1024 { continue }
+        out.push(Volume { mount: line[start..line.len()].clone(), total_kib: total,
+            used_kib: used, available_kib: available, percent: number(fields[n-1]) })
+    }
+    out
+}
+
+fn capacity() -> Vec<Volume> needs { std.sys.Process } {
+    let cmd = std.sys.command("/bin/df")
+    std.sys.arg(mut cmd,"-Plk")
+    cmd.env = .Some(["LC_ALL=C"])
+    cmd.timeout_ns = 1000000000
+    let result: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    let .Some(data) = result else { return [] }
+    volumes(data.stdout)
+}
+
+fn space(v: Volume) -> str {
+    "${size(v.used_kib*1024)} / ${size(v.total_kib*1024)}   ${size(v.available_kib*1024)} free"
+}
+
+fn disk_text(r: Report) -> str {
+    let out = ""
+    if r.volumes.is_empty() { return "Capacity unavailable\n" }
+    for v in r.volumes { out.push("${clean(v.mount)}   ${v.percent}% used   ${space(v)}\n") }
+    out
+}
+
+
+fn volume_index(old: Vec<Volume>,index: u64,next: Vec<Volume>) -> u64 {
+    if index < old.len() {
+        for j in 0..next.len() {
+            if old[index].mount == next[j].mount { return j }
+        }
+    }
+    0
+}
+
+fn disk_view(mut g: terminal.Grid,s: State,top: u64) {
+    let w = g.cols
+    block(mut g,1,2,w-2,top-3,PANEL)
+    let title = if w < 52 { "DISK   ↔ mount   d browse" } else { "DISK   ${value(2,values(s.report)[2])}   ← → mount   d browse" }
+    put(mut g,2,2,w-4,title,tint(2),PANEL)
+    chart(mut g,s,2,2,3,w-4,top-8)
+    put(mut g,2,top-5,w-4,detail(s.report,2),TEXT,PANEL)
+    if s.volume >= s.report.volumes.len() {
+        put(mut g,2,top-3,w-4,"Capacity unavailable",DIM,PANEL)
+        return
+    }
+    let v = s.report.volumes[s.volume]
+    let color = if v.percent >= 90 { RED } else if v.percent >= 75 { tint(2) } else { MINT }
+    put(mut g,2,top-4,w-4,"↔ ${s.volume+1}/${s.report.volumes.len()}  ${clean(v.mount)}",TEXT,PANEL)
+    if w < 52 {
+        put(mut g,2,top-3,w-4,"${size(v.used_kib*1024)} / ${size(v.total_kib*1024)}",TEXT,PANEL)
+        put(mut g,w-16,top-2,15,"${size(v.available_kib*1024)} free",TEXT,PANEL)
+    } else { put(mut g,2,top-3,w-4,space(v),TEXT,PANEL) }
+    put(mut g,2,top-2,6,"${v.percent}%",color,PANEL)
+    bar(mut g,8,top-2,if w < 52 { w-25 } else { w-10 },std.num.min(100u64,v.percent)*10,color,PANEL)
+}

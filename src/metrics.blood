@@ -135,6 +135,7 @@ fn sample(src: Sources) -> Sample needs { std.sys.Fs, std.sys.Clock } {
 
 @derive(std.Json)
 struct Report {
+    volumes: Vec<Volume> = [],
     ane: Ane = Ane {},
     hardware: Hardware = Hardware {},
     cpu_tenths: u64 = 0, core_ids: Vec<u64> = [], cores_tenths: Vec<u64> = [],

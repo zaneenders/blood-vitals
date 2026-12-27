@@ -19,6 +19,14 @@ The dashboard needs a terminal at least 32 columns wide by 16 rows tall. Linux n
 
 GPU, Apple Neural Engine (ANE) and whole-system power readings depend on hardware and drivers. On supported Apple Silicon Macs with macOS 27, the ANE chart shows power in milliwatts. See the [dashboard guide](GUIDE.md#apple-neural-engine) for details.
 
+## Check disk space
+
+Run `./vitals disk` to list local mounts, or press **3** in the dashboard. Use **← / →** to switch mounts. The bar turns amber at 75% and red at 90%. Capacity comes from `df -Plk` every ten active samples and appears in the JSON `volumes` array. Read and write rates cover the whole system.
+
+Click **Storage** or press **Tab** to see all local mounts. Select one with **↑ / ↓** and press **Enter** to scan it. From the Disk chart, **d** jumps straight to scanning the selected mount. Press **Enter** on a directory to explore it, **Esc** to cancel a scan or go back, and **Tab** to return to Monitor. Vitals keeps sampling while you browse.
+
+Directory scans use [bdu](https://github.com/anomalyco/blood/tree/main/apps/bdu) on your `PATH` in read-only JSON mode. Each scan stays on one filesystem and shows up to 1,000 immediate children ranked by disk usage. Inaccessible files can make totals incomplete. Capacity and activity work without bdu.
+
 ## Find a busy process
 
 1. Press `1` to see CPU history. Use `←` and `→` to browse cores, then `0` to return to the overview.

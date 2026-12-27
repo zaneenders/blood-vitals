@@ -1,0 +1,218 @@
+namespace vitals
+
+@derive(std.Json)
+struct DiskEntry { path: str, name: str, kind: str, disk_bytes: u64 }
+
+@derive(std.Json)
+struct ScanResult {
+    root: str, disk_bytes: u64, error_count: u64, total_entries: u64, entries: Vec<DiskEntry>,
+}
+
+struct Directory { data: ScanResult, cursor: u64 = 0 }
+
+struct Browser {
+    pages: Vec<Directory> = [],
+    scanning: str = "", message: str = "",
+}
+
+fn accept_scan(mut b: Browser,raw: str) {
+    let path = b.scanning.clone()
+    b.scanning = ""
+    let result: Option<ScanResult> = try std.json.decode<ScanResult>(raw)
+    let .Some(data) = result else { b.message = "Scan failed or incompatible bdu"; return }
+    if data.root != path { b.message = "Unexpected scan path"; return }
+    b.pages.push(Directory { data: move data })
+}
+
+// Keep the terminal in Vitals. Drain the child's pipes between input frames.
+fn poll_scan(mut b: Browser,move job: Option<std.sys.IoChild>) -> Option<std.sys.IoChild> needs { std.sys.Process } {
+    match move job {
+        .Some(child) => {
+            if b.scanning.is_empty() { std.sys.IoChild.abort(move child); return .None }
+            match (try child.wait_within(1000000)) {
+                .Ok(.None) => return .Some(move child),
+                .Ok(.Some(_)) => {
+                    let output: Option<std.sys.Output> = try std.sys.IoChild.close(move child)
+                    if output is .Some(o) { accept_scan(mut b,o.stdout); return .None }
+                },
+                .Err(_) => std.sys.IoChild.abort(move child),
+            }
+            b.scanning = ""
+            b.message = "Cannot read bdu output"
+            .None
+        },
+        .None => {
+            if b.scanning.is_empty() { return .None }
+            let cmd = std.sys.command("bdu")
+            for arg in ["--json","--one-file-system","--exclude-kernfs","-d","1","--top","1000"] {
+                std.sys.arg(mut cmd,arg)
+            }
+            std.sys.arg(mut cmd,b.scanning)
+            let opts = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null,
+                own_group: true, reset_sigpipe: true }
+            match (try std.sys.spawn_io(cmd,opts)) {
+                .Ok(child) => .Some(move child),
+                .Err(_) => {
+                    b.scanning = ""
+                    b.message = "Cannot start bdu. Check PATH"
+                    .None
+                },
+            }
+        },
+    }
+}
+
+fn storage_count(s: State) -> u64 {
+    let n = s.browser.pages.len()
+    if n == 0 { return s.report.volumes.len() }
+    s.browser.pages[n-1].data.entries.len()
+}
+
+fn storage_cursor(s: State) -> u64 {
+    let n = s.browser.pages.len()
+    if n == 0 { return s.volume }
+    s.browser.pages[n-1].cursor
+}
+
+fn storage_select(mut s: State,index: u64) {
+    let n = s.browser.pages.len()
+    if n == 0 { s.volume = index }
+    else { s.browser.pages[n-1].cursor = index }
+}
+
+fn storage_key(mut s: State,c: u32) {
+    s.browser.message = ""
+    let n = s.browser.pages.len()
+    if c == terminal.KEY_ESCAPE || c == terminal.KEY_LEFT || c == terminal.KEY_BACKSPACE {
+        if !s.browser.scanning.is_empty() { s.browser.scanning = "" }
+        else if n > 0 { let _ = try s.browser.pages.pop() }
+        else { s.browse = false }
+        return
+    }
+    if !s.browser.scanning.is_empty() { return }
+    let count = storage_count(s)
+    let i = storage_cursor(s)
+    if i >= count { return }
+    if c == terminal.KEY_UP || c == 'k' { storage_select(mut s,delta(1,i)) }
+    if c == terminal.KEY_DOWN || c == 'j' { storage_select(mut s,std.num.min(i+1,count-1)) }
+    if c == terminal.KEY_HOME { storage_select(mut s,0) }
+    if c == terminal.KEY_ENTER || c == terminal.KEY_RIGHT {
+        if n == 0 { s.browser.scanning = s.report.volumes[i].mount.clone() }
+        else {
+            let entry = s.browser.pages[n-1].data.entries[i]
+            if entry.kind == "dir" { s.browser.scanning = entry.path.clone() }
+            else { s.browser.message = clean(entry.path) }
+        }
+    }
+}
+
+fn tab_start(w: u64) -> u64 { if w >= 52 { 18 } else { 8 } }
+fn storage_tab(w: u64) -> u64 { tab_start(w) + (if w < 38 { 6 } else { 10 }) }
+
+fn tabs(mut g: terminal.Grid,s: State) {
+    let w = g.cols
+    let x = tab_start(w)
+    if w >= 52 { put(mut g,1,0,16,"▰ BLOOD VITALS",RED,BASE) }
+    else { put(mut g,1,0,6,"VITALS",RED,BASE) }
+    for i in 0..2 {
+        let active = s.browse == (i == 1)
+        let text = if i == 1 { " Storage " } else if w < 38 { " Mon " } else { " Monitor " }
+        put(mut g,if i == 0 { x } else { storage_tab(w) },0,9,text,
+            if active { MINT } else { DIM },if active { PICK } else { PANEL })
+    }
+    if w >= 82 { put(mut g,39,0,w-61,"${s.system}  /  ${s.report.cores_tenths.len()} cores",DIM,BASE) }
+    if w >= 60 { put(mut g,w-21,0,12,if s.browse { "Read only" } else { "+/− ${s.span}s" },DIM,BASE) }
+    put(mut g,w-9,0,9,if s.paused { "Ⅱ HOLD" } else { "● LIVE" },if s.paused { RED } else { MINT },if s.hover == .Live { PICK } else { BASE })
+}
+
+fn storage_offset(s: State,h: u64) -> u64 {
+    let page = h-7
+    std.num.min(delta(page/2,storage_cursor(s)),delta(page,storage_count(s)))
+}
+
+fn storage_mouse(mut s: State,h: u64,y: u64,kind: u8,click: bool) -> bool {
+    if kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_DOWN {
+        let up = (kind == terminal.MOUSE_SCROLL_UP) != s.reverse_scroll
+        storage_key(mut s,if up { terminal.KEY_UP } else { terminal.KEY_DOWN })
+        return true
+    }
+    if !click { return false }
+    if y == 2 { storage_key(mut s,terminal.KEY_LEFT); return true }
+    if y < 5 || y >= h-2 || !s.browser.scanning.is_empty() { return false }
+    let i = storage_offset(s,h)+y-5
+    if i >= storage_count(s) { return false }
+    if i == storage_cursor(s) { storage_key(mut s,terminal.KEY_ENTER) }
+    else { storage_select(mut s,i) }
+    true
+}
+
+fn paint_storage(mut g: terminal.Grid,s: State) {
+    let w = g.cols
+    let h = g.rows
+    let n = s.browser.pages.len()
+    let count = storage_count(s)
+    let cursor = storage_cursor(s)
+    let offset = storage_offset(s,h)
+    let path = if n == 0 { "Local filesystems" } else { clean(s.browser.pages[n-1].data.root) }
+    put(mut g,1,2,w-2,"‹  $path",TEXT,BASE)
+    let summary = "Select a mount to scan"
+    if n > 0 {
+        let data = s.browser.pages[n-1].data
+        summary = "${size(data.disk_bytes)}   $count of ${data.total_entries} entries"
+        if data.error_count > 0 { summary = "Errors ${data.error_count}   $summary" }
+    }
+    put(mut g,1,3,w-2,summary,DIM,BASE)
+    block(mut g,1,4,w-2,1,PANEL)
+    let right = if w >= 64 { w-36 } else { w-13 }
+    put(mut g,2,4,right-2,if n == 0 { "MOUNT" } else { "NAME" },MINT,PANEL)
+    put(mut g,right,4,11,if n == 0 { "USED" } else { "SIZE" },MINT,PANEL)
+    if w >= 64 { put(mut g,right+12,4,22,if n == 0 { "FREE         FULL" } else { "SHARE" },MINT,PANEL) }
+    for line in 0..std.num.min(h-7,count) {
+        let i = offset+line
+        let y = line+5
+        let bg = if cursor == i { PICK } else { BASE }
+        if cursor == i {
+            block(mut g,1,y,w-2,1,bg)
+            put(mut g,0,y,1,"▌",RED,BASE)
+        }
+        let name = ""
+        let bytes: u64 = 0
+        let share: u64 = 0
+        let color = MINT
+        if n == 0 {
+            let v = s.report.volumes[i]
+            name = clean(v.mount)
+            bytes = v.used_kib*1024
+            share = std.num.min(100u64,v.percent)*10
+            if share >= 900 { color = RED } else if share >= 750 { color = tint(2) }
+            if w >= 64 { put(mut g,right+12,y,11,size(v.available_kib*1024),DIM,bg) }
+        } else {
+            let data = s.browser.pages[n-1].data
+            let e = data.entries[i]
+            name = clean(e.name)
+            if e.kind == "dir" { name.push("/"); color = tint(2) }
+            bytes = e.disk_bytes
+            let total = std.num.max(1u64,data.disk_bytes)
+            let part = std.num.min(bytes,total)
+            share = if total <= std.u64.MAX/1000 { part*1000/total } else { part/(total/1000) }
+        }
+        put(mut g,2,y,right-3,name,TEXT,bg)
+        put(mut g,right,y,11,size(bytes),color,bg)
+        if w >= 64 {
+            let x = if n == 0 { right+24 } else { right+12 }
+            bar(mut g,x,y,w-8-x,share,color,bg)
+            put(mut g,w-7,y,6,"${share/10}%",color,bg)
+        }
+    }
+    if count == 0 { put(mut g,2,5,w-4,if n == 0 { "No mounts available" } else { "Empty directory" },DIM,BASE) }
+    if !s.browser.scanning.is_empty() { put(mut g,1,h-2,w-2,"Scanning  ${clean(s.browser.scanning)}",MINT,BASE) }
+    else if !s.browser.message.is_empty() { put(mut g,1,h-2,w-2,s.browser.message,tint(2),BASE) }
+    else if cursor < count {
+        let info = if n == 0 { space(s.report.volumes[cursor]) } else { clean(s.browser.pages[n-1].data.entries[cursor].path) }
+        put(mut g,1,h-2,w-2,info,DIM,BASE)
+    }
+    let hint = if !s.browser.scanning.is_empty() { "Esc cancel   Tab monitor" }
+        else if w < 64 { "Enter open  ← back  Tab switch" }
+        else { "↑↓ select   Enter open   ← back   Tab monitor   q quit" }
+    put(mut g,1,h-1,w-2,hint,MINT,BASE)
+}

@@ -564,3 +564,73 @@ test "native sampler can recheck its own process identity" {
         assert matches
     }
 }
+
+test "capacity preserves mount paths and reports available blocks separately" {
+    let r = report()
+    r.volumes = volumes("Filesystem 1024-blocks Used Available Capacity Mounted on\ntmpfs 100 0 100 0% /run\n/dev/disk 10240 8192 1024 89%   /Volumes/My  Drive\nbroken\n")
+    assert r.volumes.len() == 1
+    assert r.volumes[0].mount == "/Volumes/My  Drive"
+    assert disk_text(r).contains("89% used   8.0MiB / 10.0MiB   1.0MiB free")
+    assert std.json.encode(r).contains("\"available_kib\":1024")
+    assert volumes("").is_empty()
+}
+
+test "disk navigation wraps, survives reorder and opens only from disk view" {
+    provide { std.sys.Host, Priority, LinuxMetrics } {
+        let s = State { report: report() }
+        record(mut s)
+        assert !key(mut s,'3')
+        assert !key(mut s,'d') && !s.browse
+        s.report.volumes = volumes("/dev/a 100 6 94 6% /\n/dev/b 100 92 8 92% /data\n")
+        assert !key(mut s,terminal.KEY_LEFT) && s.volume == 1
+        let next = volumes("/dev/b 100 92 8 92% /data\n/dev/a 100 6 94 6% /\n")
+        assert volume_index(s.report.volumes,s.volume,next) == 0
+        let g = terminal.new_grid(32,16)
+        paint(mut g,s)
+        assert row_text(g,5).contains("/data")
+        assert row_text(g,7).contains("92%") && row_text(g,7).contains("free")
+        assert !key(mut s,terminal.KEY_RIGHT) && s.volume == 0
+        assert !key(mut s,'0')
+        assert !key(mut s,'d') && !s.browse
+        assert !key(mut s,'3')
+        assert !key(mut s,'d') && s.browse
+    }
+}
+
+test "Storage keeps monitor state, safely handles task keys and restores parent selection" {
+    provide { std.sys.Host, Priority, LinuxMetrics } {
+        let s = State { report: report(), focus: 2 }
+        s.report.volumes = volumes("/dev/a 100 6 94 6% /data\n")
+        record(mut s)
+        assert !key(mut s,terminal.KEY_TAB) && s.browse
+        assert !key(mut s,'f') && s.pending.is_none()
+        assert !key(mut s,terminal.KEY_ENTER) && s.browser.scanning == "/data"
+        accept_scan(mut s.browser,r#"{"root":"/data","disk_bytes":8192,"error_count":0,"total_entries":2,"entries":[{"path":"/data/a","name":"a","kind":"file","disk_bytes":4096},{"path":"/data/b","name":"b","kind":"dir","disk_bytes":4096}]}"#)
+        assert storage_count(s) == 2
+        assert !key(mut s,'j')
+        assert !key(mut s,terminal.KEY_RIGHT) && s.browser.scanning == "/data/b"
+        assert !key(mut s,terminal.KEY_ESCAPE) && s.browser.scanning.is_empty()
+        assert storage_cursor(s) == 1
+        assert !key(mut s,terminal.KEY_ENTER)
+        accept_scan(mut s.browser,r#"{"root":"/data/b","disk_bytes":4096,"error_count":0,"total_entries":0,"entries":[]}"#)
+        assert storage_count(s) == 0
+        assert !key(mut s,terminal.KEY_LEFT) && storage_cursor(s) == 1
+        for w in [32u64,64,100] {
+            let g = terminal.new_grid(w,16)
+            paint(mut g,s)
+            assert row_text(g,0).contains("Storage")
+            assert row_text(g,6).contains("b/")
+            if w >= 64 { assert row_text(g,6).contains("50%") }
+            assert mouse(mut s,w,16,tab_start(w),0,terminal.MOUSE_PRESS,0)
+            assert !s.browse && s.focus == 2
+            assert mouse(mut s,w,16,storage_tab(w),0,terminal.MOUSE_PRESS,0)
+            assert s.browse && storage_cursor(s) == 1
+        }
+    }
+}
+
+test "bad scan leaves mount selection available" {
+    let b = Browser { scanning: "/" }
+    accept_scan(mut b,"invalid")
+    assert b.pages.is_empty() && b.scanning.is_empty() && !b.message.is_empty()
+}

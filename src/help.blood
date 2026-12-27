@@ -8,6 +8,7 @@ fn tooltip(s: State,offset: u64) -> str {
         .Live => if s.paused { "Click or Space to resume sampling" } else { "Click or Space to pause sampling only" },
         .Back => {
             if s.inspect { return "Click chart or Esc to close process details" }
+            if s.focus == 3 { return "Wheel or ← → mounts   d open in Storage   Click for overview" }
             if s.focus == 1 { return "Click for overview   Wheel or ← → to browse cores" }
             "Click chart or press 0 for overview"
         },
@@ -57,6 +58,7 @@ fn footer(mut g: terminal.Grid,s: State,offset: u64) {
         else if !s.status.is_empty() { s.status.clone() }
         else if s.inspect { "Click an action above   ↑↓ move   Esc back   q quit" }
         else if s.focus == 1 { "Wheel or ← → cores   +/- zoom   0 overview   q quit" }
+        else if s.focus == 3 { "← → mounts   d browse   0 overview   q quit" }
         else if s.focus != 0 { "Click chart or 0 for overview   +/- zoom   q quit" }
         else if w >= 88 { "Click cards or rows   Wheel move   Enter actions   / find   s sort   q quit" }
         else { "Click cards/rows   Wheel move   / find   q quit" }
@@ -74,7 +76,7 @@ fn footer(mut g: terminal.Grid,s: State,offset: u64) {
 fn help_panel(mut g: terminal.Grid) {
     if g.cols < 64 {
         let y = (g.rows-16)/2
-        let lines = ["VITALS   /   Controls","1–7     Expand metric","0       Overview","+ / −   Chart time window","← →     CPU cores","Space   Pause or resume","↑ ↓     Scroll tasks (j/k)","Home    Return to top","s       Sort tasks","/       Search tasks","Enter   Inspect task","x / f   Terminate / kill","t / r   Stop / resume","[ / ]   Nice −1 / +1","Esc     Back    q  Quit","Tap or press ? to close"]
+        let lines = ["VITALS   /   Controls","1–7     Expand metric","0       Overview","+ / −   Chart time window","← → cores/mounts  d browse","Space   Pause or resume","↑ ↓     Scroll tasks (j/k)","Home    Return to top","s       Sort tasks","/       Search tasks","Enter   Inspect task","x / f   Terminate / kill","t / r   Stop / resume","[ / ]   Nice −1 / +1","Esc     Back    q  Quit","Tap or press ? to close"]
         block(mut g,0,y,g.cols,16,PANEL)
         for i in 0..lines.len() {
             put(mut g,1,y+i,g.cols-2,lines[i],if i == 0 || i == 15 { MINT } else { TEXT },PANEL)
@@ -90,7 +92,7 @@ fn help_panel(mut g: terminal.Grid) {
     let notes = [
         "Expand a card (7 power) or return to overview",
         "Change the chart time window",
-        "Browse cores or scroll over the CPU chart",
+        "Cores or mounts. Tab switches to Storage",
         "Pause sampling or click LIVE / HOLD",
         "Move selection. Press i to reverse wheel",
         "First row / sort or click PID, CPU, RSS",

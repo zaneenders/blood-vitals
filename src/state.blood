@@ -39,6 +39,8 @@ struct Wheel {
 }
 
 struct State {
+    volume: u64 = 0, browse: bool = false,
+    browser: Browser = Browser {},
     wheel: Wheel = Wheel {},
     reverse_scroll: bool = true,
     help: bool = false, hover: Hit = .Blank,
@@ -168,6 +170,13 @@ fn key(mut s: State,c: u32) -> bool needs { std.sys.Process, Priority, Metrics }
         arrange(mut s)
         return false
     }
+    if c == terminal.KEY_TAB { s.browse = !s.browse; return false }
+    if s.browse {
+        if c == 'q' { return true }
+        if c == ' ' { s.paused = !s.paused }
+        storage_key(mut s,c)
+        return false
+    }
     if c == '?' || c == terminal.KEY_F1 { s.help = true; return false }
     if c == 'q' { return true }
     if c == 'i' {
@@ -180,6 +189,18 @@ fn key(mut s: State,c: u32) -> bool needs { std.sys.Process, Priority, Metrics }
         else { s.filter = ""; s.pinned = false; arrange(mut s) }
     }
     if c >= '0' && c <= '7' { s.focus = (c-'0').to_u64(); s.inspect = false }
+    if s.focus == 3 && !s.inspect && !s.report.volumes.is_empty() {
+        let n = s.report.volumes.len()
+        if c == terminal.KEY_RIGHT { s.volume = (s.volume+1)%n }
+        if c == terminal.KEY_LEFT { s.volume = (s.volume+n-1)%n }
+        if c == 'd' {
+            s.browse = true
+            if s.browser.scanning.is_empty() {
+                s.browser.pages.clear()
+                storage_key(mut s,terminal.KEY_ENTER)
+            }
+        }
+    }
     if s.focus == 1 && !s.inspect && !s.report.cores_tenths.is_empty() {
         let n = s.report.cores_tenths.len()
         if c == terminal.KEY_RIGHT { s.first_core = (s.first_core+1)%n }

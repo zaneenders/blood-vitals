@@ -9,7 +9,11 @@ Press **?** or **F1**, or click **? Help** in the footer, to open the keyboard a
 | Key | Action |
 | --- | --- |
 | 1 / 2 / 3 / 4 / 5 / 6 / 7 | Expand CPU, RAM, disk, network, GPU, ANE or whole-system power |
-| ← / → | Scroll the cores in CPU view |
+| ← / → | Browse CPU cores or disk mounts. Scrolling over the expanded chart also works |
+| Tab | Switch between Monitor and Storage, keeping your place in each tab |
+| d | From the Disk chart, scan the selected mount in Storage |
+| ↑ / ↓ then Enter in Storage | Select a mount or directory and scan it. You can also click a row to select it and click again to open |
+| Esc or ← in Storage | Cancel the scan, go up one level or return to Monitor from the mount list |
 | 0 | Return to the overview |
 | + / − | Change the window between 30, 60 and 300 active samples |
 | Space | Freeze or resume sampling |

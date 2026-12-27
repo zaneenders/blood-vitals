@@ -176,14 +176,24 @@ fn mouse_at(mut s: State,w: u64,h: u64,x: u64,y: u64,kind: u8,button: u8,now: u6
     }
     if w < 32 || h < 16 || x >= w || y >= h || s.editing || s.pending.is_some() { return false }
     let click = kind == terminal.MOUSE_PRESS && button == 0
+    let tab = tab_start(w)
     if s.help {
         if click { s.help = false }
         return click
     }
     let top = task_top(s,w,h)
+    if click && y == 0 && x >= tab && x < storage_tab(w)+9 {
+        s.browse = x >= storage_tab(w)
+        s.hover = .Blank
+        return true
+    }
+    if s.browse {
+        if click && y == 0 && x >= w-9 { s.paused = !s.paused; return true }
+        return storage_mouse(mut s,h,y,kind,click)
+    }
     if kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_DOWN {
         let up = (kind == terminal.MOUSE_SCROLL_UP) != s.reverse_scroll
-        if y < top && s.focus == 1 && !s.inspect {
+        if y < top && (s.focus == 1 || s.focus == 3) && !s.inspect {
             s.wheel = Wheel {}
             let _ = key(mut s,if up { terminal.KEY_LEFT } else { terminal.KEY_RIGHT })
         } else {
@@ -235,10 +245,8 @@ fn paint(mut g: terminal.Grid,s: State) {
         return
     }
     block(mut g,0,0,w,h,BASE)
-    put(mut g,1,0,18,"▰ BLOOD VITALS",RED,BASE)
-    if w >= 64 { put(mut g,18,0,w-40,"${s.system}  /  ${s.report.cores_tenths.len()} cores",DIM,BASE) }
-    if w >= 38 { put(mut g,w-21,0,12,"+/− ${s.span}s",DIM,BASE) }
-    put(mut g,w-9,0,9,if s.paused { "Ⅱ HOLD" } else { "● LIVE" },if s.paused { RED } else { MINT },if s.hover == .Live { PICK } else { BASE })
+    tabs(mut g,s)
+    if s.browse { paint_storage(mut g,s); return }
     let v = values(s.report)
     let hw = s.report.hardware
     let up = hw.uptime_s
@@ -317,6 +325,8 @@ fn paint(mut g: terminal.Grid,s: State) {
             let r = s.report
             put(mut g,1,top-1,w-2,"RAM ${size(delta(r.available_kib,r.total_kib)*1024)}   R ${size(r.read_bps)}/s  W ${size(r.write_bps)}/s   ↓ ${size(r.rx_bps)}/s  ↑ ${size(r.tx_bps)}/s",DIM,BASE)
         }
+    } else if s.focus == 3 {
+        disk_view(mut g,s,top)
     } else if s.focus == 7 {
         block(mut g,1,2,w-2,top-3,PANEL)
         put(mut g,2,2,w-4,"Whole-system power   ${watts(hw)}    0 overview",tint(5),PANEL)

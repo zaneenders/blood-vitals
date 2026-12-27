@@ -10,6 +10,8 @@ vitals ps [FILTER]      all matching processes by CPU then RSS
 vitals --json           full snapshot with processes and per-core CPU
 
 1–7 focus   0 overview   +/- time window   ←→ cores   Space pause   q quit
+Tab Monitor / Storage   3 disk   ←→ mounts   d scan in Storage
+Storage   ↑↓ select   Enter open   Esc cancel or back
 ↑↓ or j/k follow    Home unpin    s sort    / search    Esc back
 Enter inspect    x TERM    f KILL    t STOP    r CONT    [ nice-    ] nice+
 ? or F1 opens help. Hover over controls for hints in the footer.
@@ -30,6 +32,7 @@ fn snapshot(s: State,cmd: str) -> str {
     if cmd == "power" { return "Whole-system power   ${watts(hw)}\n" }
     let out = ""
     let v = values(s.report)
+    if cmd == "disk" { return "DISK  ${value(2,v[2])}\n${detail(s.report,2)}\n${disk_text(s.report)}" }
     let names = ["cpu","ram","disk","net"]
     for i in 0..4 {
         if cmd == names[i] { return "${label(i)}  ${value(i,v[i])}\n${detail(s.report,i)}\n" }
@@ -92,6 +95,7 @@ fn run() -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.En
     }
     let s = State { report: collect(src,a,prev), system: Metrics.system(),
         filter: if cmd == "ps" && args.len() == 2 { args[1].clone() } else { "" } }
+    if cmd == "disk" || cmd == "--json" || cmd == "top" { s.report.volumes = capacity() }
     record(mut s)
     if cmd != "top" { return output(snapshot(s,cmd)) }
     let cfg = tui.RunConfig { alt_screen: true, mouse: true, kitty: true, probes: true }
@@ -112,7 +116,12 @@ fn run() -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.En
     let events: Vec<terminal.Event> = []
     let done = false
     let dirty = true
+    let job: Option<std.sys.IoChild> = .None
     while !done && host.is_tty() {
+        if job.is_some() || !s.browser.scanning.is_empty() {
+            job = poll_scan(mut s.browser,move job)
+            if job.is_none() { dirty = true }
+        }
         if rt.modes.want != 0u8 && !host.apply(mut rt.modes) { break }
         if s.wheel.queued > 0 && rt.rows >= 16 && rt.cols >= 32 {
             let height = rt.rows.to_u64()
@@ -135,6 +144,7 @@ fn run() -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.En
         let kd = rt.keys.deadline
         host.sync_input_deadline(kd)
         let wake = if s.wheel.queued > 0 { std.num.min(deadline,s.wheel.frame) } else { deadline }
+        if job.is_some() { wake = std.num.min(wake,host.now()+80000000) }
         let got = host.read(if kd != 0 && kd < wake { kd } else { wake },mut buf)
         if got < 0 { break }
         events.clear()
@@ -169,12 +179,17 @@ fn run() -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.En
                 let next = Metrics.sample(src)
                 if !complete(next) { s.status = "Sample unavailable"; dirty = true; continue }
                 let r = collect(src,prev,next)
+                if s.count%10 == 0 {
+                    r.volumes = capacity()
+                    s.volume = volume_index(s.report.volumes,s.volume,r.volumes)
+                } else { r.volumes = s.report.volumes.clone() }
                 refresh(mut s,move r)
                 prev = next
                 dirty = true
             }
         }
     }
+    match move job { .Some(child) => std.sys.IoChild.abort(move child), .None => () }
     if saved_title { let _ = host.write(b"\x1b[23;2t") }
     terminal.Host.close(move host).to_u8()
 }
