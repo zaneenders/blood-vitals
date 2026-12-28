@@ -1,0 +1,134 @@
+namespace vitals
+
+fn app_fixture() -> Resources {
+    let first = ManagedApp { id: "launch-1", name: "Editor", pid: 91, state: "focused", weight: 100,
+        requested: 100, cpu_permille: 122, memory_bytes: 2097152, memory_source: "cgroup", memory_low: 65536, windows: 2,
+        grouped: true, cpu_sampled: true, spaces: [1,2], processes: [AppProcess { pid: 91, ppid: 10, name: "Editor" },
+            AppProcess { pid: 93, ppid: 91, name: "renderer" }] }
+    let next = first.clone()
+    next.id = "launch-2"
+    next.name = "Browser"
+    next.state = "background"
+    next.weight = 25
+    Resources { version: 1, apps: [first,next], pressure: "normal", fallback: "", memory_available: 1024, memory_total: 4096, can_stop: true }
+}
+
+test "the app registry follows launch identity and rejects ambiguous or invalid snapshots" {
+    let data = app_fixture()
+    let a = Apps {}
+    accept_apps(mut a,std.json.encode(data))
+    assert a.snapshot.is_some()
+    a.cursor = 1
+    a.detail = true
+    data.apps = [data.apps[1].clone(),data.apps[0].clone()]
+    accept_apps(mut a,std.json.encode(data))
+    assert a.cursor == 0 && a.detail
+    // The same PID and name can belong to a newly launched instance.
+    data.apps[0].id = "launch-3"
+    accept_apps(mut a,std.json.encode(data))
+    assert !a.detail
+    data.apps[0].id = "launch-1"
+    accept_apps(mut a,std.json.encode(data))
+    assert a.snapshot.is_none() && !a.error.is_empty()
+    data.apps[0].id = "--help"
+    accept_apps(mut a,std.json.encode(data))
+    assert a.snapshot.is_none()
+    data.apps[0].id = "launch-2"
+    data.version = 2
+    accept_apps(mut a,std.json.encode(data))
+    assert a.snapshot.is_none()
+    accept_apps(mut a,"{}")
+    assert a.snapshot.is_none()
+}
+
+test "managed apps and subprocesses fit compact and wide grids and respect monitor state" {
+    provide { std.sys.Host, Priority, LinuxMetrics } {
+        if !(std.os.target() is .Linux) { return }
+        let s = State { report: report(), focus: 3 }
+        record(mut s)
+        assert !key(mut s,terminal.KEY_TAB) && s.browse
+        assert !key(mut s,terminal.KEY_TAB) && s.apps.open && !s.browse
+        accept_apps(mut s.apps,std.json.encode(app_fixture()))
+        for w in [32u64,38,44,52,58,64,80,120] {
+            let g = terminal.new_grid(w,16)
+            paint(mut g,s)
+            assert row_text(g,0).contains("Apps") && row_text(g,0).contains("LIVE")
+            assert row_text(g,4).contains("Editor") && row_text(g,4).contains("focused")
+            let counters = row_text(g,if w < 58 { 5 } else { 4 })
+            assert counters.contains("100") && counters.contains("12.2%") && counters.contains("2.0MiB")
+            assert mouse(mut s,w,16,3,4,terminal.MOUSE_PRESS,0) && s.apps.detail
+            paint(mut g,s)
+            assert row_text(g,8).contains("renderer") && row_text(g,8).contains("91")
+            assert !key(mut s,'j') && s.apps.process == 1 && s.apps.cursor == 0
+            assert !key(mut s,terminal.KEY_ESCAPE) && !s.apps.detail
+            assert !key(mut s,terminal.KEY_TAB) && !s.apps.open && s.focus == 3
+            assert mouse(mut s,w,16,apps_tab(w),0,terminal.MOUSE_PRESS,0) && s.apps.open
+        }
+        assert !key(mut s,terminal.KEY_ESCAPE) && !s.apps.open
+    }
+}
+
+test "app exit requires rendered confirmation and never sends a direct process signal" {
+    provide { std.sys.Host, Priority, LinuxMetrics } {
+        let s = State { report: report() }
+        s.apps.open = true
+        record(mut s)
+        let data = app_fixture()
+        data.apps[0].pid = 1048576
+        data.apps[0].processes.clear()
+        accept_apps(mut s.apps,std.json.encode(data))
+        assert !key(mut s,'f') && s.pending.is_none()
+        assert !key(mut s,'x') && s.apps.confirm == "launch-1" && !s.prompt_visible
+        assert !key(mut s,'y') && s.apps.send.is_empty()
+        assert !key(mut s,'x')
+        s.prompt_visible = true
+        assert !key(mut s,'n') && s.apps.send.is_empty()
+        assert !key(mut s,'x')
+        s.prompt_visible = true
+        assert !key(mut s,'y') && s.apps.send == "launch-1" && s.pending.is_none()
+        s.apps.send = ""
+        data.apps[0].processes.push(AppProcess { pid: std.os.current_pid(), ppid: 10, name: "vitals" })
+        accept_apps(mut s.apps,std.json.encode(data))
+        assert !key(mut s,'x') && s.apps.confirm.is_empty()
+    }
+}
+
+test "detached or incomplete application data is read-only and unknown usage stays unknown" {
+    provide { std.sys.Host, Priority, LinuxMetrics } {
+        let s = State { report: report() }
+        s.apps.open = true
+        let data = app_fixture()
+        data.can_stop = false
+        data.apps[0].cpu_sampled = false
+        data.apps[0].memory_source = "unavailable"
+        data.apps[0].weight = 0
+        assert app_cpu(data.apps[0]) == "—" && app_memory(data.apps[0]) == "—" && app_weight(data.apps[0]) == "?"
+        for i in 0..3 {
+            data.can_stop = i != 0
+            data.apps[0].truncated = i == 1
+            data.apps[0].grouped = i != 2
+            accept_apps(mut s.apps,std.json.encode(data))
+            assert !key(mut s,'x') && s.apps.confirm.is_empty() && s.apps.message == "Read only"
+            let g = terminal.new_grid(80,24)
+            paint(mut g,s)
+            assert row_text(g,23).contains("Read only")
+        }
+    }
+}
+
+test "a live resource query drains application data without invoking a stop" {
+    provide { std.sys.SystemProcess } {
+        if !(std.os.target() is .Linux) { return }
+        let a = Apps {}
+        let cmd = std.sys.command("/usr/bin/printf")
+        cmd.args = ["%s",std.json.encode(app_fixture())]
+        let opts = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true }
+        let pending = Option<std.sys.IoChild>.Some(std.sys.spawn_io(cmd,opts)?)
+        for i in 0..500u64 {
+            pending = poll_apps(mut a,move pending,true,1)
+            if pending.is_none() { break }
+        }
+        if (move pending) is .Some(child) { std.sys.IoChild.abort(move child); assert false }
+        assert a.snapshot is .Some(r) && r.apps.len() == 2 && r.apps[0].name == "Editor"
+    }
+}

@@ -8,6 +8,14 @@ Press **5** in the dashboard to see compositor CPU usage, the redraw p95 upper b
 
 Use `vitals perf` for detailed timing and Wayland buffer imports, `vitals perf --watch` for a live display, or add `--json` for machine-readable output. These commands use `blood-os perf` on PATH. Refresh misses are estimates and cursor timing ends at framebuffer submission.
 
+## Managed applications on Blood OS
+
+On Linux press **a** or click **Apps** to see applications launched by the Blood OS session manager. The dashboard reads `blood-os resources --json` from PATH in the background about once per second while this view is open. If that command or the desktop is unavailable, press Esc to return to Monitor. Applications started outside the managed session may appear only in Monitor.
+
+The list shows window activity, CPU weight, CPU use and memory. A CPU reading of 100% means one logical core. A dash means the value is unavailable or still needs a second sample. A question mark means the scheduler could not verify the CPU weight. Use **↑/↓** or the wheel to select an app. Press **Enter** to see its processes, parent PIDs, windows, spaces, effective/requested weight and memory protection. **Low** is the cgroup's best-effort memory protection under contention. **RSS** indicates a process-based estimate that can count shared pages more than once.
+
+With permission from the desktop, **x** then **y** requests a graceful exit for the entire selected app through `blood-os apps stop`. The request uses the launch ID. Vitals never sends a force-kill from this view. Detached sessions have read-only access and may receive anonymized names and no process details. Apps with incomplete process lists also remain read-only.
+
 ## Dashboard controls
 
 Press **?** or **F1**, or click **? Help** in the footer, to open the keyboard and mouse guide. Press Esc or click anywhere to close it. Hover over a chart, row, sortable heading or process action to highlight it and see its description in the footer. Hover hints require a terminal that reports pointer motion.
@@ -16,7 +24,8 @@ Press **?** or **F1**, or click **? Help** in the footer, to open the keyboard a
 | --- | --- |
 | 1 / 2 / 3 / 4 / 5 / 6 / 7 | Expand CPU, RAM, disk, network, GPU, ANE or whole-system power |
 | ← / → | Browse CPU cores or disk mounts. Scrolling over the expanded chart also works |
-| Tab | Switch between Monitor and Storage, keeping your place in each tab |
+| Tab | Cycle through Monitor, Storage and, on Linux, Apps |
+| a | Open or leave Apps on Linux |
 | d | From the Disk chart, scan the selected mount in Storage |
 | ↑ / ↓ then Enter in Storage | Select a mount or directory and scan it. You can also click a row to select it and click again to open |
 | Esc or ← in Storage | Cancel the scan, go up one level or return to Monitor from the mount list |
