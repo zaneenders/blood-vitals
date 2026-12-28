@@ -18,11 +18,11 @@ Vitals runs `blood-os perf history --last 24h --json` in the background once a m
 
 ## Managed applications on Blood OS
 
-On Linux press **a** or click **Apps** to see applications launched by the Blood OS session manager. The dashboard reads `blood-os resources --json` from PATH in the background about once per second while this view is open. If that command or the desktop is unavailable, press Esc to return to Monitor. Applications started outside the managed session may appear only in Monitor.
+On Linux press **a** or click **Apps** to see applications launched by the Blood OS session manager. Vitals reads `blood-os resources --managed --json` about once per second while this view is open. Older CLIs fall back to the standard report. Applications started outside the managed session may appear only in Monitor.
 
 The list shows window activity, CPU weight, CPU use and memory. A CPU reading of 100% means one logical core. A dash means the value is unavailable or still needs a second sample. A question mark means the scheduler could not verify the CPU weight. Use **↑/↓** or the wheel to select an app. Press **Enter** to see its processes, parent PIDs, windows, spaces, effective/requested weight and memory protection. **Low** is the cgroup's best-effort memory protection under contention. **RSS** indicates a process-based estimate that can count shared pages more than once.
 
-With permission from the desktop, **x** then **y** requests a graceful exit for the entire selected app through `blood-os apps stop`. The request uses the launch ID. Vitals never sends a force-kill from this view. Detached sessions have read-only access and may receive anonymized names and no process details. Apps with incomplete process lists also remain read-only.
+On wide terminals **Protected** shows the memory.low setting. Names and icons use terminal text. Same-user services such as terminal servers can inspect live groups on an unlocked native Blood desktop. **x** then **y** requests a graceful exit through `blood-os apps stop` using the selected launch ID. Save work first. Missing or partial process lists stay read-only. Vitals never sends a force-kill from this view.
 
 ## Dashboard controls
 

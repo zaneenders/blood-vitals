@@ -77,6 +77,9 @@ test "app exit requires rendered confirmation and never sends a direct process s
         data.apps[0].pid = 1048576
         data.apps[0].processes.clear()
         accept_apps(mut s.apps,std.json.encode(data))
+        assert !key(mut s,'x') && s.apps.confirm.is_empty() && s.apps.message == "Read only"
+        data.apps[0].processes.push(AppProcess { pid: 1048576, ppid: 10, name: "Editor" })
+        accept_apps(mut s.apps,std.json.encode(data))
         assert !key(mut s,'f') && s.pending.is_none()
         assert !key(mut s,'x') && s.apps.confirm == "launch-1" && !s.prompt_visible
         assert !key(mut s,'y') && s.apps.send.is_empty()
@@ -93,7 +96,25 @@ test "app exit requires rendered confirmation and never sends a direct process s
     }
 }
 
-test "detached or incomplete application data is read-only and unknown usage stays unknown" {
+test "managed app display names, protection and process detail" {
+    let data = app_fixture()
+    data.memory_controller = true
+    data.apps[0].name = "blood-rex"
+    data.apps[0].memory_low = 134217728
+    data.apps[1].name = "shapetree-desktop"
+    let a = Apps {}
+    accept_apps(mut a,std.json.encode(data))
+    let g = terminal.new_grid(110,20)
+    paint_apps(mut g,a)
+    assert row_text(g,4).contains("Rex") && row_text(g,4).contains("128.0MiB")
+    assert row_text(g,5).contains("ShapeTree")
+    assert row_text(g,19).contains("x stop app")
+    a.detail = true
+    paint_apps(mut g,a)
+    assert row_text(g,8).contains("renderer")
+}
+
+test "restricted or incomplete application data is read-only and unknown usage stays unknown" {
     provide { std.sys.Host, Priority, LinuxMetrics } {
         let s = State { report: report() }
         s.apps.open = true

@@ -19,6 +19,7 @@ struct Resources {
 }
 
 struct Apps {
+    legacy: bool = false,
     open: bool = false, cursor: u64 = 0, detail: bool = false, process: u64 = 0,
     snapshot: Option<Resources> = .None, due: u64 = 0, error: str = "",
     confirm: str = "", send: str = "", stopping: bool = false, message: str = "",
@@ -82,6 +83,9 @@ fn poll_apps(mut a: Apps, move job: Option<std.sys.IoChild>, polling: bool, now:
                     else { "Stop failed or denied" }
             } else if out is .Some(o) && o.status is .Code { code: 0 } {
                 accept_apps(mut a,o.stdout)
+            } else if !a.legacy && out is .Some(o) && o.status is .Code { code: 2 } {
+                a.legacy = true
+                a.due = 0
             } else { unavailable(mut a) }
             return .None
         }
@@ -90,10 +94,11 @@ fn poll_apps(mut a: Apps, move job: Option<std.sys.IoChild>, polling: bool, now:
     cmd.timeout_ns = 2000000000
     if !a.send.is_empty() {
         cmd.args = ["apps","stop",std.mem.replace(mut a.send,"")]
+        if !a.legacy { cmd.args.push("--managed") }
         a.stopping = true
     } else {
         if !polling || now < a.due { return .None }
-        cmd.args = ["resources","--json"]
+        cmd.args = if a.legacy { ["resources","--json"] } else { ["resources","--managed","--json"] }
         a.due = now+1000000000
     }
     let opts = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true }
@@ -117,7 +122,7 @@ fn apps_key(mut s: State,c: u32) {
     if s.apps.cursor >= r.apps.len() { return }
     let app = r.apps[s.apps.cursor]
     if c == 'x' && !s.apps.stopping && s.apps.send.is_empty() {
-        if !r.can_stop || !app.grouped || app.truncated { s.apps.message = "Read only"; return }
+        if !can_request_stop(r,app) { s.apps.message = "Read only"; return }
         let pid = std.os.current_pid()
         if app.pid == pid { s.apps.message = "Protected app"; return }
         for p in app.processes {
@@ -184,18 +189,36 @@ fn app_memory(app: ManagedApp) -> str {
     if app.memory_source == "rss" || app.memory_source == "cgroup" { size(app.memory_bytes) } else { "—" }
 }
 
+fn can_request_stop(r: Resources, app: ManagedApp) -> bool {
+    r.can_stop && app.grouped && !app.truncated && !app.processes.is_empty()
+}
+
+fn app_label(name: str) -> str {
+    match name {
+        "blood-rex" => "▣ Rex",
+        "shapetree-desktop" => "◇ ShapeTree",
+        "chromium" | "chromium-browser" => "◎ Chromium",
+        "google-chrome" | "chrome" => "◎ Chrome",
+        "firefox" => "◎ Firefox",
+        "ladybird" | "Ladybird" => "◎ Ladybird",
+        "application" => "□ Private app",
+        _ => "□ ${clean(name)}",
+    }
+}
+
 fn app_header(mut g: terminal.Grid, app: ManagedApp, controller: bool) {
     let w = g.cols
     block(mut g,0,2,w,1,PICK)
     let pid = if app.pid == 0 { "" } else { "   PID ${app.pid}" }
-    put(mut g,1,2,w-2,"‹  ${clean(app.name)}   ${clean(app.state)}$pid",TEXT,PICK)
+    put(mut g,1,2,w-2,"‹  ${app_label(app.name)}   ${clean(app.state)}$pid",TEXT,PICK)
     let source = if app.memory_source == "rss" { "RSS" } else { "RAM" }
     let low = if controller && app.grouped { size(app.memory_low) } else { "—" }
     put(mut g,1,3,w-2,"CPU ${app_cpu(app)}   $source ${app_memory(app)}",MINT,BASE)
     put(mut g,1,4,w-2,"Weight ${app_weight(app)}/${app.requested}   Low $low",DIM,BASE)
     let spaces = ""
     for id in app.spaces { spaces.push(" $id") }
-    put(mut g,1,5,w-2,"${app.windows} windows  ·  Spaces$spaces",DIM,BASE)
+    let windows = if app.windows == 1 { "1 window" } else { "${app.windows} windows" }
+    put(mut g,1,5,w-2,"$windows  ·  Spaces$spaces",DIM,BASE)
     put(mut g,2,6,w-3,"PID      PPID     PROCESS",MINT,BASE)
 }
 
@@ -219,6 +242,7 @@ fn paint_apps(mut g: terminal.Grid,a: Apps) {
         put(mut g,1,2,w-2,"MANAGED APPS   $count",MINT,BASE)
         if stride == 1 {
             put(mut g,2,3,w-47,"APPLICATION",DIM,BASE)
+            if w >= 84 { put(mut g,w-58,3,12,"PROTECTED",DIM,BASE) }
             put(mut g,w-45,3,12,"STATE",DIM,BASE)
             put(mut g,w-33,3,9,"WEIGHT",DIM,BASE)
             put(mut g,w-24,3,11,"CPU",DIM,BASE)
@@ -246,11 +270,15 @@ fn paint_apps(mut g: terminal.Grid,a: Apps) {
             let state = clean(app.state)
             let color = if app.state == "focused" { MINT } else { DIM }
             if stride == 2 {
-                put(mut g,2,y,w-14,clean(app.name),TEXT,bg)
+                put(mut g,2,y,w-14,app_label(app.name),TEXT,bg)
                 put(mut g,w-12,y,11,state,color,bg)
                 put(mut g,2,y+1,w-3,"W ${app_weight(app)}   ${app_cpu(app)}   ${app_memory(app)}",MINT,bg)
             } else {
-                put(mut g,2,y,w-48,clean(app.name),TEXT,bg)
+                put(mut g,2,y,if w >= 84 { w-61 } else { w-48 },app_label(app.name),TEXT,bg)
+                if w >= 84 {
+                    let low = if r.memory_controller && app.grouped { size(app.memory_low) } else { "—" }
+                    put(mut g,w-58,y,12,low,DIM,bg)
+                }
                 put(mut g,w-45,y,11,state,color,bg)
                 put(mut g,w-33,y,8,app_weight(app),DIM,bg)
                 put(mut g,w-24,y,10,app_cpu(app),TEXT,bg)
@@ -264,9 +292,9 @@ fn paint_apps(mut g: terminal.Grid,a: Apps) {
         else if count != 0 { r.apps[a.cursor].id.clone() } else { "" }
     put(mut g,1,h-2,w-2,message,DIM,BASE)
     if !a.confirm.is_empty() {
-        put(mut g,1,h-1,w-2,"y stop / other cancel   ${clean(r.apps[a.cursor].name)}",RED,BASE)
+        put(mut g,1,h-1,w-2,"y stop / other cancel   ${app_label(r.apps[a.cursor].name)}",RED,BASE)
     } else {
-        let action = if count != 0 && r.can_stop && r.apps[a.cursor].grouped && !r.apps[a.cursor].truncated { "x stop app" } else { "Read only" }
+        let action = if count != 0 && can_request_stop(r,r.apps[a.cursor]) { "x stop app" } else { "Read only" }
         let keys = if a.detail { "Esc back" } else { "Enter details" }
         put(mut g,1,h-1,w-2,"$keys   $action   ↑↓ move   Tab monitor   q quit",MINT,BASE)
     }
