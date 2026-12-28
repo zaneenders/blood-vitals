@@ -2,6 +2,12 @@
 
 [Quick start and CLI commands](README.md#quick-start)
 
+## Blood OS performance
+
+Press **5** in the dashboard to see compositor CPU usage, the redraw p95 upper bound and the number of redraws over budget in the GPU header. On Linux, Vitals queries the running Blood OS desktop in the background while this view is open. If the desktop is unavailable, the usual GPU display remains available.
+
+Use `vitals perf` for detailed timing and Wayland buffer imports, `vitals perf --watch` for a live display, or add `--json` for machine-readable output. These commands use `blood-os perf` on PATH. Refresh misses are estimates and cursor timing ends at framebuffer submission.
+
 ## Dashboard controls
 
 Press **?** or **F1**, or click **? Help** in the footer, to open the keyboard and mouse guide. Press Esc or click anywhere to close it. Hover over a chart, row, sortable heading or process action to highlight it and see its description in the footer. Hover hints require a terminal that reports pointer motion.

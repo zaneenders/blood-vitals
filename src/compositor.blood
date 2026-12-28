@@ -1,0 +1,66 @@
+namespace vitals
+
+@derive(std.Json)
+struct WorkTiming { samples: u64, p95_upper_us: u64 }
+
+@derive(std.Json)
+struct DesktopLoad { version: u64, cpu_permille: u64, over_budget: u64, frame: WorkTiming }
+
+fn desktop_load(raw: str) -> str {
+    let r = std.json.decode<DesktopLoad>(raw) ?? return ""
+    if r.version != 1 || r.over_budget > r.frame.samples { return "" }
+    let timing = if r.frame.samples == 0 { "idle" }
+        else { "p95 <= ${r.frame.p95_upper_us} us   over budget ${r.over_budget}/${r.frame.samples}" }
+    "Desktop   CPU ${pct(r.cpu_permille)}   $timing"
+}
+
+// Query only while the GPU panel is visible. A slow desktop must not
+// block keyboard navigation or the normal machine sampling interval.
+fn poll_desktop(mut s: State, move job: Option<std.sys.IoChild>, start: bool) -> Option<std.sys.IoChild>
+    needs { std.sys.Process }
+{
+    let visible = s.focus == 5 && !s.inspect && !s.browse && !s.help && !s.paused
+    if !visible {
+        if (move job) is .Some(child) { std.sys.IoChild.abort(move child) }
+        if !s.paused { s.desktop = "" }
+        return .None
+    }
+    if (move job) is .Some(child) {
+        match (try child.wait_within(1000000)) {
+            .Ok(.None) => return .Some(move child),
+            .Ok(.Some(_)) => {
+                let result: Option<std.sys.Output> = try std.sys.IoChild.close(move child)
+                s.desktop = if result is .Some(out) && out.status is .Code { code: 0 } { desktop_load(out.stdout) } else { "" }
+            },
+            .Err(_) => { std.sys.IoChild.abort(move child); s.desktop = "" },
+        }
+        return .None
+    }
+    if !start { return .None }
+    let cmd = std.sys.command("blood-os")
+    cmd.args = ["perf","--json"]
+    let opts = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true }
+    match (try std.sys.spawn_io(cmd,opts)) {
+        .Ok(child) => .Some(move child),
+        .Err(_) => .None,
+    }
+}
+
+fn desktop_perf(args: Vec<str>) -> u8 needs { std.sys.Process, std.sys.Stdio } {
+    let cmd = std.sys.command("blood-os")
+    cmd.args = args.clone()
+    cmd.stdout = .Inherit
+    cmd.stderr = .Inherit
+    let result = std.sys.Process.run_status(cmd) ?? {
+        std.sys.Stdio.eprintln("Could not run blood-os perf. Check that Blood OS is installed.")
+        return 1
+    }
+    if result.status is .Code { code } { return code }
+    1
+}
+
+test "desktop performance tolerates extra fields and hides unsupported snapshots" {
+    let raw = r#"{"version":1,"cpu_permille":142,"frame":{"samples":4,"p95_upper_us":7500,"mean_us":2500},"over_budget":1,"clients":[]}"#
+    assert desktop_load(raw) == "Desktop   CPU 14.2%   p95 <= 7500 us   over budget 1/4"
+    assert desktop_load("{}").is_empty()
+}

@@ -484,7 +484,9 @@ fn gpu_view(mut g: terminal.Grid,s: State,top: u64) {
     let hw = s.report.hardware
     let w = g.cols-4
     block(mut g,1,2,w+2,top-3,PANEL)
-    put(mut g,2,2,w,"GPU   ${gpu(hw)}",tint(4),PANEL)
+    let title = "GPU   ${gpu(hw)}"
+    if !s.desktop.is_empty() { title.push("   /   ${s.desktop}") }
+    put(mut g,2,2,w,title,tint(4),PANEL)
     if hw.gpu_busy_percent.is_some() {
         put(mut g,2,3,w,"GPU utilization   ${gpu_usage(hw)}",TEXT,PANEL)
         chart(mut g,s,4,2,4,w,top-6)

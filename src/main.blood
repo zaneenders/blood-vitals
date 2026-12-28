@@ -6,6 +6,7 @@ vitals                  live dashboard (snapshot when piped)
 vitals top              live dashboard
 vitals once             summary and top 10 processes
 vitals cpu|ram|disk|net|gpu|ane|power  one metric with breakdown
+vitals perf [--watch] [--json]   Blood OS compositor and Wayland timings
 vitals ps [FILTER]      all matching processes by CPU then RSS
 vitals --json           full snapshot with processes and per-core CPU
 
@@ -80,6 +81,7 @@ fn run() -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.En
     let args = std.os.args()
     let cmd = if args.is_empty() { if std.sys.Stdio.is_tty(1) { "top" } else { "once" } } else { args[0].clone() }
     if cmd == "--help" || cmd == "-h" { return output(HELP) }
+    if cmd == "perf" { return desktop_perf(args) }
     let commands: Vec<str> = ["top","once","cpu","ram","disk","net","gpu","ane","power","ps","--json"]
     if !commands.contains(cmd) || args.len() > (if cmd == "ps" { 2 } else { 1 }) {
         std.sys.Stdio.eprintln(HELP)
@@ -117,7 +119,17 @@ fn run() -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.En
     let done = false
     let dirty = true
     let job: Option<std.sys.IoChild> = .None
+    let desktop_job: Option<std.sys.IoChild> = .None
+    let desktop_due = 0u64
     while !done && host.is_tty() {
+        if desktop_job.is_some() || s.focus == 5 || !s.desktop.is_empty() {
+            let now = host.now()
+            let request = desktop_job.is_none() && now >= desktop_due && std.os.target() is .Linux
+            if request { desktop_due = now+1000000000 }
+            let pending = desktop_job.is_some()
+            desktop_job = poll_desktop(mut s,move desktop_job,request)
+            if pending && desktop_job.is_none() { dirty = true }
+        }
         if job.is_some() || !s.browser.scanning.is_empty() {
             job = poll_scan(mut s.browser,move job)
             if job.is_none() { dirty = true }
@@ -144,7 +156,7 @@ fn run() -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.En
         let kd = rt.keys.deadline
         host.sync_input_deadline(kd)
         let wake = if s.wheel.queued > 0 { std.num.min(deadline,s.wheel.frame) } else { deadline }
-        if job.is_some() { wake = std.num.min(wake,host.now()+80000000) }
+        if job.is_some() || desktop_job.is_some() { wake = std.num.min(wake,host.now()+80000000) }
         let got = host.read(if kd != 0 && kd < wake { kd } else { wake },mut buf)
         if got < 0 { break }
         events.clear()
@@ -189,6 +201,7 @@ fn run() -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.En
             }
         }
     }
+    if (move desktop_job) is .Some(child) { std.sys.IoChild.abort(move child) }
     match move job { .Some(child) => std.sys.IoChild.abort(move child), .None => () }
     if saved_title { let _ = host.write(b"\x1b[23;2t") }
     terminal.Host.close(move host).to_u8()

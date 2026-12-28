@@ -39,6 +39,7 @@ struct Wheel {
 }
 
 struct State {
+    desktop: str = "",
     volume: u64 = 0, browse: bool = false,
     browser: Browser = Browser {},
     wheel: Wheel = Wheel {},
