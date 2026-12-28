@@ -1,0 +1,122 @@
+namespace vitals
+
+@derive(std.Json)
+struct Hour {
+    start: u64, samples: u64, frame_us: u64, frames: u64, over_budget: u64,
+    cpu_permille: u64, memory_mib: u64, pointer_us: u64, pointers: u64,
+    scroll_us: u64, scrolls: u64,
+    rss_mib: u64 = 0,
+}
+
+@derive(std.Json)
+struct DayReport { version: u64, until: u64, buckets: Vec<Hour> }
+
+struct Trends {
+    open: bool = false, due: u64 = 0, age: u64 = 0, hour: u64 = 0,
+    rows: Vec<[Option<u64>;7]> = [], message: str = "Loading history…",
+}
+
+// The CLI returns the current UTC hour and the preceding 23. A release transition may
+// produce two rows for one hour. Weight each mean by its own observations.
+fn accept_trends(mut t: Trends, raw: str) {
+    t.rows.clear()
+    t.message = "History unavailable"
+    let r = std.json.decode<DayReport>(raw) ?? return
+    if r.version != 1 || r.until < 86400 || r.buckets.len() > 10000 { return }
+    t.hour = r.until/3600
+    let sums = Vec.filled<[u64;7]>(24,[0;7])
+    let counts = Vec.filled<[u64;7]>(24,[0;7])
+    let found = false
+    for b in r.buckets {
+        let hour = b.start/3600
+        if hour > t.hour || hour < t.hour-23 || b.samples == 0 { continue }
+        if b.over_budget > b.frames { return }
+        let i = t.hour-hour
+        let n = [b.frames,b.frames,b.pointers,b.scrolls,b.samples,b.samples,if b.rss_mib > 0 { b.samples } else { 0u64 }]
+        let v = [b.frame_us,0u64,b.pointer_us,b.scroll_us,b.cpu_permille,b.memory_mib,b.rss_mib]
+        for j in 0..7u64 {
+            // Bound arithmetic even if a different executable on PATH supplies the data.
+            if v[j] > 1000000000 || n[j] > 1000000000 || counts[i][j] > 1000000000 { return }
+            counts[i][j] += n[j]
+            sums[i][j] += if j == 1 { b.over_budget*1000 } else { v[j]*n[j] }
+        }
+        found = true
+    }
+    if !found { t.message = "No samples in the last 24h"; return }
+    for i in 0..24u64 {
+        let values: [Option<u64>;7] = [.None;7]
+        for j in 0..7u64 {
+            if counts[i][j] > 0 { values[j] = .Some(sums[i][j]/counts[i][j]) }
+        }
+        t.rows.push(values)
+    }
+    t.message = ""
+}
+
+fn poll_trends(mut t: Trends,move job: Option<std.sys.IoChild>,visible: bool,now: u64)
+    -> Option<std.sys.IoChild> needs { std.sys.Process }
+{
+    if !visible {
+        if (move job) is .Some(child) { std.sys.IoChild.abort(move child); t.due = 0 }
+        return .None
+    }
+    if (move job) is .Some(child) {
+        let out: Option<std.sys.Output> = match (try child.wait_within(1000000)) {
+            .Ok(.None) => return .Some(move child),
+            .Ok(.Some(_)) => try std.sys.IoChild.close(move child),
+            .Err(_) => { std.sys.IoChild.abort(move child); .None },
+        }
+        if out is .Some(o) && o.status is .Code { code: 0 } { accept_trends(mut t,o.stdout) }
+        else { accept_trends(mut t,"") }
+        return .None
+    }
+    if now < t.due { return .None }
+    t.due = now+60000000000
+    let cmd = std.sys.command("blood-os")
+    cmd.args = ["perf","history","--last","24h","--json"]
+    cmd.timeout_ns = 5000000000
+    let opts = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true }
+    let child = std.sys.spawn_io(cmd,opts) ?? { accept_trends(mut t,""); return .None }
+    .Some(move child)
+}
+
+fn trend_value(i: u64, n: u64) -> str {
+    if i >= 5 { return "$n MiB" }
+    if i == 1 || i == 4 { return pct(n) }
+    "$n µs"
+}
+
+fn paint_trends(mut g: terminal.Grid,t: Trends) {
+    let w = g.cols
+    put(mut g,1,g.rows-1,w-2,"← → hour   Esc back   q quit",DIM,BASE)
+    if !t.message.is_empty() {
+        put(mut g,1,2,w-2,"Blood OS history   /   24h",MINT,BASE)
+        put(mut g,1,4,w-2,t.message,TEXT,BASE)
+        return
+    }
+    let hour = (t.hour-t.age)%24
+    let clock = if hour < 10 { "0$hour" } else { "$hour" }
+    put(mut g,1,1,w-2,"History  24h    ${clock}:00 UTC",MINT,BASE)
+    let when = if t.age == 0 { "Current hour" } else { "${t.age}h ago" }
+    put(mut g,1,2,w-2,"$when   · = gap",DIM,BASE)
+    if w >= 62 { put(mut g,30,2,w-31,"Hourly means   oldest → newest",DIM,BASE) }
+    let names = ["Redraw","Over budget","Pointer","Scroll","Desktop CPU","RAM used","Desktop RSS"]
+    let glyphs = ["▁","▂","▃","▄","▅","▆","▇","█"]
+    let width = (w-2)/24
+    for i in 0..names.len() {
+        if 4+i*2 >= g.rows-1 { break }
+        let peak = 0u64
+        for row in t.rows { peak = std.num.max(peak,row[i] ?? 0) }
+        let y = 3+i*2
+        let value = if t.rows[t.age][i] is .Some(v) { trend_value(i,v) } else { "—" }
+        put(mut g,1,y,12,names[i],tint(i),BASE)
+        put(mut g,14,y,w-15,value,TEXT,BASE)
+        if w >= 54 && peak > 0 { put(mut g,w-25,y,24,"Peak  ${trend_value(i,peak)}",DIM,BASE) }
+        for k in 0..24u64 {
+            let point = t.rows[23-k][i]
+            let mark = if point is .Some(v) { glyphs[v*7/std.num.max(1u64,peak)] } else { "·" }
+            let bg = if k == 23-t.age { PICK } else { PANEL }
+            for j in 0..width { put(mut g,1+k*width+j,y+1,1,mark,if point.is_some() { tint(i) } else { DIM },bg) }
+        }
+    }
+}

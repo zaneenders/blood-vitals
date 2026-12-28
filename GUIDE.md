@@ -8,6 +8,14 @@ Press **5** in the dashboard to see compositor CPU usage, the redraw p95 upper b
 
 Use `vitals perf` for detailed timing and Wayland buffer imports, `vitals perf --watch` for a live display, or add `--json` for machine-readable output. These commands use `blood-os perf` on PATH. Refresh misses are estimates and cursor timing ends at framebuffer submission.
 
+### Performance history
+
+On Linux press **h** to see the last 24 hours, or click **History** at the top of a wide terminal. Use **←** and **→** to select an hour in UTC. Press **Esc** to return to the previous view. **Space** pauses dashboard refreshes. The Blood OS recorder runs independently.
+
+Each chart runs from oldest to newest and scales to its own peak. The first and last hours can be partial. A dot means no observations. The displayed values show the selected hour's mean redraw time, percentage of redraws over budget, mean pointer and scroll dispatch times, mean desktop CPU and mean system RAM use. At 18 rows or taller the dashboard also shows the desktop's mean resident memory (RSS). When the running desktop changes within an hour, Vitals combines the readings using each metric's observation count.
+
+Vitals runs `blood-os perf history --last 24h --json` in the background once a minute while this view is open. Use that command to inspect the original hourly records. An unavailable report can mean the Blood OS command on PATH predates history support.
+
 ## Managed applications on Blood OS
 
 On Linux press **a** or click **Apps** to see applications launched by the Blood OS session manager. The dashboard reads `blood-os resources --json` from PATH in the background about once per second while this view is open. If that command or the desktop is unavailable, press Esc to return to Monitor. Applications started outside the managed session may appear only in Monitor.

@@ -117,17 +117,19 @@ fn tabs(mut g: terminal.Grid,s: State) {
     if w >= 52 { put(mut g,1,0,16,"▰ BLOOD VITALS",RED,BASE) }
     else { put(mut g,if w < 44 { 0 } else { 1 },0,6,"VITALS",RED,BASE) }
     for i in 0..2 {
-        let active = !s.apps.open && s.browse == (i == 1)
+        let active = !s.trends.open && !s.apps.open && s.browse == (i == 1)
         let text = if i == 1 { if w < 44 { "Storage" } else { " Storage " } } else if w < 44 { "Mon" } else { " Monitor " }
         put(mut g,if i == 0 { x } else { storage_tab(w) },0,9,text,
             if active { MINT } else { DIM },if active { PICK } else { PANEL })
     }
     if std.os.target() is .Linux {
+        let active = s.apps.open && !s.trends.open
         put(mut g,apps_tab(w),0,apps_tab_width(w),if w < 44 { "Apps" } else { " Apps " },
-            if s.apps.open { MINT } else { DIM },if s.apps.open { PICK } else { PANEL })
+            if active { MINT } else { DIM },if active { PICK } else { PANEL })
+        if w >= 62 { put(mut g,44,0,9," History ",if s.trends.open { MINT } else { DIM },if s.trends.open { PICK } else { PANEL }) }
     }
-    if w >= 86 { put(mut g,45,0,w-67,"${s.system}  /  ${s.report.cores_tenths.len()} cores",DIM,BASE) }
-    if w >= 65 { put(mut g,w-21,0,12,if s.apps.open { "Blood OS" } else if s.browse { "Read only" } else { "+/− ${s.span}s" },DIM,BASE) }
+    if w >= 86 { put(mut g,54,0,w-76,"${s.system}  /  ${s.report.cores_tenths.len()} cores",DIM,BASE) }
+    if w >= 75 { put(mut g,w-21,0,12,if s.trends.open { "24 hours" } else if s.apps.open { "Blood OS" } else if s.browse { "Read only" } else { "+/− ${s.span}s" },DIM,BASE) }
     put(mut g,w-9,0,9,if s.paused { "Ⅱ HOLD" } else { "● LIVE" },if s.paused { RED } else { MINT },if s.hover == .Live { PICK } else { BASE })
 }
 

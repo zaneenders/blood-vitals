@@ -1,0 +1,69 @@
+namespace vitals
+
+fn history_sample() -> str {
+    let first = Hour { start: 90000, samples: 6, frame_us: 6000, frames: 30, over_budget: 2,
+        cpu_permille: 250, memory_mib: 5000, pointer_us: 10, pointers: 1, scroll_us: 0, scrolls: 0, rss_mib: 44 }
+    let second = first.clone()
+    second.frames = 10
+    second.frame_us = 10000
+    second.pointers = 0
+    second.samples = 2
+    second.cpu_permille = 50
+    let old = first.clone()
+    old.start = 82800
+    std.json.encode(DayReport { version: 1, until: 90125, buckets: [first,second,old] })
+}
+
+test "history combines releases using event counts and leaves missing hours empty" {
+    let t = Trends {}
+    accept_trends(mut t,history_sample())
+    assert t.rows.len() == 24 && t.rows[0][0] == .Some(7000) && t.rows[0][1] == .Some(100)
+    assert t.rows[0][2] == .Some(10) && t.rows[0][3].is_none()
+    assert t.rows[0][4] == .Some(200) && t.rows[1][0].is_none() && t.rows[2][4] == .Some(250)
+    accept_trends(mut t,r#"{"version":1,"until":91000,"buckets":[]}"#)
+    assert t.rows.is_empty() && t.message.starts_with("No samples")
+    accept_trends(mut t,"{}")
+    assert t.message.contains("unavailable")
+}
+
+test "history supports small screens and isolates controls from process actions" {
+    provide { std.sys.Host, Priority, LinuxMetrics } {
+        if !(std.os.target() is .Linux) { return }
+        let s = State { report: report() }
+        record(mut s)
+        for w in [32u64,44,62,65,86,130] {
+            let g = terminal.new_grid(w,if w > 65 { 24 } else { 16 })
+            if w >= 62 { assert mouse(mut s,w,16,45,0,terminal.MOUSE_PRESS,0) }
+            else { assert !key(mut s,'h') }
+            assert s.trends.open
+            accept_trends(mut s.trends,history_sample())
+            paint(mut g,s)
+            assert row_text(g,1).contains("01:00 UTC")
+            assert row_text(g,3).contains("7000") && row_text(g,5).contains("10.0%")
+            if w > 65 { assert row_text(g,15).contains("44 MiB") }
+            assert !key(mut s,'x') && s.pending.is_none()
+            assert !key(mut s,terminal.KEY_LEFT)
+            paint(mut g,s)
+            assert row_text(g,1).contains("00:00 UTC") && row_text(g,3).contains("—")
+            assert !key(mut s,terminal.KEY_RIGHT)
+            assert !key(mut s,terminal.KEY_ESCAPE) && !s.trends.open
+        }
+    }
+}
+
+test "read history from an asynchronous command" {
+    provide { std.sys.SystemProcess } {
+        if !(std.os.target() is .Linux) { return }
+        let t = Trends {}
+        let cmd = std.sys.command("/usr/bin/printf")
+        cmd.args = ["%s",history_sample()]
+        let opts = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true }
+        let pending = Option<std.sys.IoChild>.Some(std.sys.spawn_io(cmd,opts)?)
+        for i in 0..500u64 {
+            pending = poll_trends(mut t,move pending,true,1)
+            if pending.is_none() { break }
+        }
+        if (move pending) is .Some(child) { std.sys.IoChild.abort(move child); assert false }
+        assert t.rows.len() == 24
+    }
+}

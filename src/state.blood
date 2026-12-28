@@ -40,6 +40,7 @@ struct Wheel {
 
 struct State {
     apps: Apps = Apps {},
+    trends: Trends = Trends {},
     desktop: str = "",
     volume: u64 = 0, browse: bool = false,
     browser: Browser = Browser {},
@@ -175,6 +176,20 @@ fn key(mut s: State,c: u32) -> bool needs { std.sys.Process, Priority, Metrics }
     if !s.apps.confirm.is_empty() {
         if c == 'y' && s.prompt_visible { s.apps.send = s.apps.confirm.clone() }
         s.apps.confirm = ""
+        return false
+    }
+    if c == 'h' && std.os.target() is .Linux {
+        s.trends.open = !s.trends.open
+        s.trends.due = 0
+        return false
+    }
+    if s.trends.open {
+        if c == 'q' { return true }
+        if c == ' ' { s.paused = !s.paused }
+        if c == '?' || c == terminal.KEY_F1 { s.help = true }
+        if c == terminal.KEY_ESCAPE || c == terminal.KEY_TAB { s.trends.open = false }
+        if c == terminal.KEY_LEFT && s.trends.age < 23 { s.trends.age += 1 }
+        if c == terminal.KEY_RIGHT && s.trends.age > 0 { s.trends.age -= 1 }
         return false
     }
     if c == terminal.KEY_TAB {

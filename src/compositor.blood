@@ -19,7 +19,7 @@ fn desktop_load(raw: str) -> str {
 fn poll_desktop(mut s: State, move job: Option<std.sys.IoChild>, start: bool) -> Option<std.sys.IoChild>
     needs { std.sys.Process }
 {
-    let visible = s.focus == 5 && !s.inspect && !s.browse && !s.apps.open && !s.help && !s.paused
+    let visible = s.focus == 5 && !s.inspect && !s.browse && !s.apps.open && !s.trends.open && !s.help && !s.paused
     if !visible {
         if (move job) is .Some(child) { std.sys.IoChild.abort(move child) }
         if !s.paused { s.desktop = "" }

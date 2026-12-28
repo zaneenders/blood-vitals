@@ -184,10 +184,20 @@ fn mouse_at(mut s: State,w: u64,h: u64,x: u64,y: u64,kind: u8,button: u8,now: u6
     let top = task_top(s,w,h)
     let end = apps_tab(w)+(if std.os.target() is .Linux { apps_tab_width(w) } else { 0u64 })
     if click && y == 0 && x >= tab && x < end {
+        s.trends.open = false
         s.apps.open = x >= apps_tab(w)
         s.browse = !s.apps.open && x >= storage_tab(w)
         s.hover = .Blank
         return true
+    }
+    if click && y == 0 && std.os.target() is .Linux && w >= 62 && x >= 44 && x < 53 {
+        s.trends.open = !s.trends.open
+        s.trends.due = 0
+        return true
+    }
+    if s.trends.open {
+        if click && y == 0 && x >= w-9 { s.paused = !s.paused; return true }
+        return false
     }
     if s.apps.open {
         if click && y == 0 && x >= w-9 { s.paused = !s.paused; return true }
@@ -252,6 +262,11 @@ fn paint(mut g: terminal.Grid,s: State) {
     }
     block(mut g,0,0,w,h,BASE)
     tabs(mut g,s)
+    if s.trends.open {
+        paint_trends(mut g,s.trends)
+        if s.help { help_panel(mut g) }
+        return
+    }
     if s.apps.open {
         paint_apps(mut g,s.apps)
         if s.help { help_panel(mut g) }

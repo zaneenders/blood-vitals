@@ -79,6 +79,7 @@ fn help_panel(mut g: terminal.Grid) {
         let lines = ["VITALS   /   Controls","1–7     Expand metric","0       Overview","+ / −   Chart time window","← → cores/mounts  d browse","Space   Pause or resume","↑ ↓     Scroll tasks (j/k)","Home    Return to top","s       Sort tasks","/       Search tasks","Enter   Inspect task","x / f   Terminate / kill","t / r   Stop / resume","[ / ]   Nice −1 / +1","Esc     Back    q  Quit","Tap or press ? to close"]
         block(mut g,0,y,g.cols,16,PANEL)
         for i in 0..lines.len() {
+            if i == 2 && std.os.target() is .Linux { put(mut g,1,y+i,g.cols-2,"0 overview   h OS history",TEXT,PANEL); continue }
             put(mut g,1,y+i,g.cols-2,lines[i],if i == 0 || i == 15 { MINT } else { TEXT },PANEL)
         }
         return
@@ -109,6 +110,6 @@ fn help_panel(mut g: terminal.Grid) {
         put(mut g,x+16,y+i+1,45,notes[i],TEXT,PANEL)
     }
     block(mut g,x,y+15,62,1,PICK)
-    let close = if std.os.target() is .Linux { "a managed apps   ·   Esc, ?, F1 or click to close" } else { "Esc, ?, F1 or click to close" }
+    let close = if std.os.target() is .Linux { "a apps   h history   ·   Esc, ?, F1 or click to close" } else { "Esc, ?, F1 or click to close" }
     put(mut g,x+2,y+15,58,close,MINT,PICK)
 }
