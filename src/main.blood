@@ -79,7 +79,7 @@ fn collect(src: Sources,a: Sample,b: Sample) -> Report needs { Metrics } {
     r
 }
 
-fn run() -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Env, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, Priority, Metrics } {
+fn run() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Env, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, Priority, Metrics } {
     let args = std.os.args()
     let cmd = if args.is_empty() { if std.sys.Stdio.is_tty(1) { "top" } else { "once" } } else { args[0].clone() }
     if cmd == "--help" || cmd == "-h" { return output(HELP) }
@@ -101,6 +101,7 @@ fn run() -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.En
         filter: if cmd == "ps" && args.len() == 2 { args[1].clone() } else { "" } }
     if cmd == "disk" || cmd == "--json" || cmd == "top" { s.report.volumes = capacity() }
     record(mut s)
+    if cmd == "ane" { return output("${snapshot(s,cmd)}${ane_service()}") }
     if cmd != "top" { return output(snapshot(s,cmd)) }
     let cfg = tui.RunConfig { alt_screen: true, mouse: true, kitty: true, probes: true }
     let host = tui.open_host(cfg)

@@ -61,3 +61,16 @@ fn ane_view(mut g: terminal.Grid,s: State,top: u64) {
     else if a.detected { put(mut g,2,3,w,"Busy time unavailable",DIM,PANEL) }
     put(mut g,2,top-2,w,ane_detail(a),TEXT,PANEL)
 }
+
+// The user service publishes one atomic snapshot. Reading it never starts
+// the accelerator or blocks behind a queued model compilation.
+fn ane_service() -> str needs { std.sys.Env, std.sys.Fs } {
+    let dir = std.sys.Env.var("XDG_RUNTIME_DIR") ?? return ""
+    if !dir.starts_with("/") { return "" }
+    let line = std.sys.Fs.read_text("$dir/blood-ane/stats") ?? return ""
+    if line.len() > 512 || !line.starts_with("Blood ANE ") { return "" }
+    for c in line.trim().chars() {
+        if c < 32 || c > 126 { return "" }
+    }
+    "${line.trim()}\n"
+}

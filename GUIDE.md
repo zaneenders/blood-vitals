@@ -121,3 +121,12 @@ Press 6 for ANE history or run `vitals ane`. At 96 columns and wider the overvie
 On macOS, `ane.power_mw` measures average power over the sample interval. Vitals uses Apple’s private IOReport API and [known AppleCLPC counter IDs](https://github.com/vladkens/macmon/blob/main/src/clpc.rs) for macOS 27. Other versions, unknown drivers and missing counters yield null power readings. Apple can change these interfaces. Power does not indicate a utilization percentage or job count.
 
 On Linux, the driver exposes cumulative busy nanoseconds and jobs in `/sys/class/accel/accel*/device/ane_stats`. Vitals divides the changes by elapsed time to estimate utilization and jobs per second. Zero means the counters did not advance. Missing or reset counters give unavailable rates. JSON includes the raw counters, utilization in tenths of a percent, and jobs per second in tenths under `.ane`.
+
+### Blood ANE service
+
+On Linux, `vitals ane` includes the running per-user Blood ANE service's
+latest counters when available. Hardware counters cover the whole device.
+The service line counts successful requests, errors, active and waiting
+clients, peak accepted queue depth, last processing time in microseconds,
+cache hits and misses, and resident models since the service started.
+Reading the snapshot does not activate the service.

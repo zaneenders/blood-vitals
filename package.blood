@@ -48,6 +48,5 @@ Package {
         ]
         macos: Link { libs: ["IOReport"], frameworks: ["IOKit","CoreFoundation"] }
     }
-    deps: [Dep { name: "tui", source: .Blood, caps: [.Env], allow_ffi: true }]
-    grants: [Grant { via: ["tui", "terminal"], caps: [.Env], allow_ffi: true }]
+    deps: [Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }, Dep { name: "ui.tokens", source: .Blood }, Dep { name: "tui", source: .Blood, caps: [.Env], allow_ffi: true }]
 }
