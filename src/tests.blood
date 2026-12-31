@@ -603,6 +603,8 @@ test "Storage keeps monitor state, safely handles task keys and restores parent 
         s.report.volumes = volumes("/dev/a 100 6 94 6% /data\n")
         record(mut s)
         assert !key(mut s,terminal.KEY_TAB) && s.browse
+        assert !key(mut s,terminal.KEY_TAB) && !s.browse && s.focus == 2
+        assert !key(mut s,terminal.KEY_TAB) && s.browse
         assert !key(mut s,'f') && s.pending.is_none()
         assert !key(mut s,terminal.KEY_ENTER) && s.browser.scanning == "/data"
         accept_scan(mut s.browser,r#"{"root":"/data","disk_bytes":8192,"error_count":0,"total_entries":2,"entries":[{"path":"/data/a","name":"a","kind":"file","disk_bytes":4096},{"path":"/data/b","name":"b","kind":"dir","disk_bytes":4096}]}"#)

@@ -39,7 +39,6 @@ struct Wheel {
 }
 
 struct State {
-    apps: Apps = Apps {},
     trends: Trends = Trends {},
     desktop: str = "",
     volume: u64 = 0, browse: bool = false,
@@ -173,11 +172,6 @@ fn key(mut s: State,c: u32) -> bool needs { std.sys.Process, Priority, Metrics }
         arrange(mut s)
         return false
     }
-    if !s.apps.confirm.is_empty() {
-        if c == 'y' && s.prompt_visible { s.apps.send = s.apps.confirm.clone() }
-        s.apps.confirm = ""
-        return false
-    }
     if c == 'h' && std.os.target() is .Linux {
         s.trends.open = !s.trends.open
         s.trends.due = 0
@@ -193,17 +187,7 @@ fn key(mut s: State,c: u32) -> bool needs { std.sys.Process, Priority, Metrics }
         return false
     }
     if c == terminal.KEY_TAB {
-        let apps = s.browse && std.os.target() is .Linux
-        s.browse = !s.browse && !s.apps.open
-        s.apps.open = apps
-        return false
-    }
-    if c == 'a' && std.os.target() is .Linux { s.browse = false; s.apps.open = !s.apps.open; return false }
-    if s.apps.open {
-        if c == 'q' { return true }
-        if c == ' ' { s.paused = !s.paused }
-        if c == '?' || c == terminal.KEY_F1 { s.help = true }
-        apps_key(mut s,c)
+        s.browse = !s.browse
         return false
     }
     if s.browse {

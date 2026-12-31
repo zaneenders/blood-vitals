@@ -110,6 +110,6 @@ fn help_panel(mut g: terminal.Grid) {
         put(mut g,x+16,y+i+1,45,notes[i],TEXT,PANEL)
     }
     block(mut g,x,y+15,62,1,PICK)
-    let close = if std.os.target() is .Linux { "a apps   h history   ·   Esc, ?, F1 or click to close" } else { "Esc, ?, F1 or click to close" }
+    let close = if std.os.target() is .Linux { "h history   ·   Esc, ?, F1 or click to close" } else { "Esc, ?, F1 or click to close" }
     put(mut g,x+2,y+15,58,close,MINT,PICK)
 }

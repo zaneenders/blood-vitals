@@ -174,7 +174,7 @@ fn mouse_at(mut s: State,w: u64,h: u64,x: u64,y: u64,kind: u8,button: u8,now: u6
         s.hover = .Blank
         return redraw
     }
-    if w < 32 || h < 16 || x >= w || y >= h || s.editing || s.pending.is_some() || !s.apps.confirm.is_empty() { return false }
+    if w < 32 || h < 16 || x >= w || y >= h || s.editing || s.pending.is_some() { return false }
     let click = kind == terminal.MOUSE_PRESS && button == 0
     let tab = tab_start(w)
     if s.help {
@@ -182,15 +182,14 @@ fn mouse_at(mut s: State,w: u64,h: u64,x: u64,y: u64,kind: u8,button: u8,now: u6
         return click
     }
     let top = task_top(s,w,h)
-    let end = apps_tab(w)+(if std.os.target() is .Linux { apps_tab_width(w) } else { 0u64 })
+    let end = storage_end(w)
     if click && y == 0 && x >= tab && x < end {
         s.trends.open = false
-        s.apps.open = x >= apps_tab(w)
-        s.browse = !s.apps.open && x >= storage_tab(w)
+        s.browse = x >= storage_tab(w)
         s.hover = .Blank
         return true
     }
-    if click && y == 0 && std.os.target() is .Linux && w >= 62 && x >= 44 && x < 53 {
+    if click && y == 0 && show_history_tab(w) && x > end && x < end+10 {
         s.trends.open = !s.trends.open
         s.trends.due = 0
         return true
@@ -198,10 +197,6 @@ fn mouse_at(mut s: State,w: u64,h: u64,x: u64,y: u64,kind: u8,button: u8,now: u6
     if s.trends.open {
         if click && y == 0 && x >= w-9 { s.paused = !s.paused; return true }
         return false
-    }
-    if s.apps.open {
-        if click && y == 0 && x >= w-9 { s.paused = !s.paused; return true }
-        return apps_mouse(mut s,w,h,y,kind,click)
     }
     if s.browse {
         if click && y == 0 && x >= w-9 { s.paused = !s.paused; return true }
@@ -264,11 +259,6 @@ fn paint(mut g: terminal.Grid,s: State) {
     tabs(mut g,s)
     if s.trends.open {
         paint_trends(mut g,s.trends)
-        if s.help { help_panel(mut g) }
-        return
-    }
-    if s.apps.open {
-        paint_apps(mut g,s.apps)
         if s.help { help_panel(mut g) }
         return
     }

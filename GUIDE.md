@@ -16,14 +16,6 @@ Each chart runs from oldest to newest and scales to its own peak. The first and 
 
 Vitals runs `blood-os perf history --last 24h --json` in the background once a minute while this view is open. Use that command to inspect the original hourly records. An unavailable report can mean the Blood OS command on PATH predates history support.
 
-## Managed applications on Blood OS
-
-On Linux press **a** or click **Apps** to see applications launched by the Blood OS session manager. Vitals reads `blood-os resources --managed --json` about once per second while this view is open. Older CLIs fall back to the standard report. Applications started outside the managed session may appear only in Monitor.
-
-The list shows window activity, CPU weight, CPU use and memory. A CPU reading of 100% means one logical core. A dash means the value is unavailable or still needs a second sample. A question mark means the scheduler could not verify the CPU weight. Use **↑/↓** or the wheel to select an app. Press **Enter** to see its processes, parent PIDs, windows, spaces, effective/requested weight and memory protection. **Low** is the cgroup's best-effort memory protection under contention. **RSS** indicates a process-based estimate that can count shared pages more than once.
-
-On wide terminals **Protected** shows the memory.low setting. Names and icons use terminal text. Same-user services such as terminal servers can inspect live groups on an unlocked native Blood desktop. **x** then **y** requests a graceful exit through `blood-os apps stop` using the selected launch ID. Save work first. Missing or partial process lists stay read-only. Vitals never sends a force-kill from this view.
-
 ## Dashboard controls
 
 Press **?** or **F1**, or click **? Help** in the footer, to open the keyboard and mouse guide. Press Esc or click anywhere to close it. Hover over a chart, row, sortable heading or process action to highlight it and see its description in the footer. Hover hints require a terminal that reports pointer motion.
@@ -32,8 +24,7 @@ Press **?** or **F1**, or click **? Help** in the footer, to open the keyboard a
 | --- | --- |
 | 1 / 2 / 3 / 4 / 5 / 6 / 7 | Expand CPU, RAM, disk, network, GPU, ANE or whole-system power |
 | ← / → | Browse CPU cores or disk mounts. Scrolling over the expanded chart also works |
-| Tab | Cycle through Monitor, Storage and, on Linux, Apps |
-| a | Open or leave Apps on Linux |
+| Tab | Switch between Monitor and Storage |
 | d | From the Disk chart, scan the selected mount in Storage |
 | ↑ / ↓ then Enter in Storage | Select a mount or directory and scan it. You can also click a row to select it and click again to open |
 | Esc or ← in Storage | Cancel the scan, go up one level or return to Monitor from the mount list |

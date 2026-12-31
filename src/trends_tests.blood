@@ -33,7 +33,7 @@ test "history supports small screens and isolates controls from process actions"
         record(mut s)
         for w in [32u64,44,62,65,86,130] {
             let g = terminal.new_grid(w,if w > 65 { 24 } else { 16 })
-            if w >= 62 { assert mouse(mut s,w,16,45,0,terminal.MOUSE_PRESS,0) }
+            if w >= 56 { assert mouse(mut s,w,16,39,0,terminal.MOUSE_PRESS,0) }
             else { assert !key(mut s,'h') }
             assert s.trends.open
             accept_trends(mut s.trends,history_sample())
